@@ -131,3 +131,22 @@ func TestApplyEnvAndPassword(t *testing.T) {
 		t.Fatalf("unexpected PasswordFromEnv: %q", pw)
 	}
 }
+
+func TestMouseConfigDefaultAndEnv(t *testing.T) {
+	cfg := DefaultConfig()
+	if !cfg.MouseEnabled() {
+		t.Fatal("expected MouseEnabled to default to true")
+	}
+
+	t.Setenv("LLDAP_TUI_MOUSE", "false")
+	ApplyEnv(&cfg)
+	if cfg.MouseEnabled() {
+		t.Fatal("expected LLDAP_TUI_MOUSE=false to disable mouse")
+	}
+
+	t.Setenv("LLDAP_TUI_MOUSE", "1")
+	ApplyEnv(&cfg)
+	if !cfg.MouseEnabled() {
+		t.Fatal("expected LLDAP_TUI_MOUSE=1 to enable mouse")
+	}
+}

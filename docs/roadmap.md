@@ -21,7 +21,7 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
   - Transparent single-retry refresh on `401`
   - Client-side JWT claims decode (`user`, `lldap_admin`, `lldap_password_manager`)
   - `internal/session` store: `keyring` default (2s timeout), explicit `file` (`0600`) opt-in, `none` in-memory
-- [ ] **PR #4 — Sub-package refactor, mouse foundation & interactive Login view**
+- [x] **PR #4 — Sub-package refactor, mouse foundation & interactive Login view**
   - Split `internal/tui` into `layout/`, `components/` (`confirm`, `filter`, `themepicker`, `toast`), and `views/` (`login`, `users`, `groups`, `schema`)
   - First-class `micro`-inspired mouse support (`tea.MouseModeAllMotion`, `Rect` hit-testing, clickable tabs/rows/header theme pill/modal items, scroll-under-cursor, hover highlights, click-outside-to-dismiss, draggable split divider, plus `"mouse"` config toggle / `--no-mouse`)
   - Interactive Login view with masked password input (`EchoPassword`), Remember session toggle, and Demo Mode shortcut

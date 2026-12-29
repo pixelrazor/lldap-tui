@@ -34,6 +34,16 @@ type Config struct {
 	ThemesDir      string `json:"themes_dir"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	TokenStorage   string `json:"token_storage"`
+	Mouse          *bool  `json:"mouse,omitempty"`
+}
+
+// MouseEnabled reports whether mouse tracking is enabled. It defaults to true
+// when [Config.Mouse] is nil.
+func (c Config) MouseEnabled() bool {
+	if c.Mouse == nil {
+		return true
+	}
+	return *c.Mouse
 }
 
 // DefaultConfig returns a [Config] populated with [DefaultTheme],
@@ -106,6 +116,10 @@ func Load(path string) (Config, error) {
 	if parsed.TokenStorage != "" {
 		cfg.TokenStorage = parsed.TokenStorage
 	}
+	if parsed.Mouse != nil {
+		v := *parsed.Mouse
+		cfg.Mouse = &v
+	}
 	return cfg, nil
 }
 
@@ -125,6 +139,14 @@ func ApplyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("LLDAP_TUI_TOKEN_STORAGE"); v != "" {
 		cfg.TokenStorage = v
+	}
+	switch os.Getenv("LLDAP_TUI_MOUSE") {
+	case "false", "0":
+		f := false
+		cfg.Mouse = &f
+	case "true", "1":
+		t := true
+		cfg.Mouse = &t
 	}
 }
 
