@@ -16,7 +16,11 @@ Conventions, architecture guidelines, and developer workflows for `lldap-tui`.
 - Detect light/dark terminal background via `tea.RequestBackgroundColor` in `Init()` and handle `tea.BackgroundColorMsg` with `msg.IsDark()`.
 - Configure `bubbles/v2/help.Model` width via `SetWidth(...)`, never direct field assignment.
 - Keep `internal/tui/app.go` as a thin coordinator; place reusable widgets in `internal/tui/components/` and top-level screens in `internal/tui/views/` communicating via typed `tea.Msg` values.
-- Support both keyboard and `micro`-style mouse interactions on every view and modal via the shared `Rect`/hit-zone helper (click targets, scroll-under-cursor, subtle hover where useful, and click-outside-to-dismiss for modals).
+- Every interactive modal and view wraps **both** keyboard (`tea.KeyPressMsg`) and mouse (`tea.MouseMotionMsg`, `tea.MouseClickMsg`, `tea.MouseWheelMsg`) handling in its own `Update(msg tea.Msg, zones *layout.Registry)` and registers hit-zones in `View(..., zones *layout.Registry)`.
+- `layout.Registry.Hit` matches in **reverse registration order**: always register containers (`pane.*`, `modal.*`) before child items (`list.row.*`, `confirm.ok`, `themepicker.item.*`), and render/register modals last so they intercept underlying events and implement click-outside-to-dismiss.
+- Pass `originY` to sub-views rendered beneath top chrome so registered `layout.Rect` coordinates match real terminal cells.
+- Root `App.Update` short-circuits keyboard and mouse events to open modals first; sub-models emit typed intent `tea.Msg` values upward.
+- Unit-test both keyboard and mouse interactions (including click-outside-to-dismiss for modals) by rendering via `View(..., zones)` and sending synthetic `tea.Mouse*Msg` values.
 
 ## Security Hygiene
 
@@ -41,6 +45,7 @@ make clean                  # Remove build artifacts
 
 Keep documentation in sync with code changes:
 - `README.md` — concise, attractive user-facing landing page
+- `internal/tui/README.md` — TUI component catalog, event routing, hit-zone IDs, and modal kb+mouse contract
 - `docs/bubbletea-and-elm.md` — beginner-friendly Elm Architecture & Bubble Tea v2 guide
 - `docs/architecture.md` — package map, auth/session lifecycle, logging, and theming pipeline
 - `docs/roadmap.md` — living LLDAP Web UI parity tracker & small-PR breakdown

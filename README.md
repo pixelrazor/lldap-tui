@@ -12,7 +12,7 @@
 
 ## Why `lldap-tui`?
 
-- **Keyboard & mouse fluent** — fast Vim/Tab shortcuts plus `micro`-inspired mouse support (click, hover, scroll-under-cursor, and draggable split panes) planned right in Phase 1.
+- **Keyboard & mouse fluent** — fast Vim/Tab shortcuts plus `micro`-inspired mouse support built in (click, hover, scroll-under-cursor, click-outside-to-dismiss modals, and draggable split panes; disable with `--no-mouse` or `"mouse": false`).
 - **Effortless theming** — 6 curated presets out of the box, live-preview theme picker (`T`), and partial custom JSON overrides.
 - **Instant demo mode** — explore the interface right away without pointing it at a live server.
 - **Pure-Go LLDAP client** — lightweight HTTP/GraphQL client matching LLDAP's [`schema.graphql`](https://github.com/lldap/lldap/blob/main/schema.graphql).
@@ -26,14 +26,17 @@ Requires **Go 1.26+**.
 git clone https://github.com/pixelrazor/lldap-tui.git
 cd lldap-tui
 
-# Build and launch in demo mode
+# Build and launch (opens interactive masked Login, or resumes a cached keyring session)
 make build
 ./bin/lldap-tui
+
+# Jump straight into demo mode without a server
+./bin/lldap-tui --demo
 ```
 
 ### Connect to an LLDAP Server
 
-*(Interactive masked login + OS keyring session persistence is coming next in Phase 1 PR #3 & #4.)*
+By default, `./bin/lldap-tui` shows an interactive masked login screen (`EchoPassword`) and saves only the revocable refresh token in your OS keyring (with a 2-second timeout; never stores passwords). For headless or scripted runs, you can also pass credentials via environment variable:
 
 ```bash
 LLDAP_TUI_PASSWORD="your-password" ./bin/lldap-tui \
@@ -42,7 +45,9 @@ LLDAP_TUI_PASSWORD="your-password" ./bin/lldap-tui \
   --theme auto
 ```
 
-Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_TUI_PASSWORD` (never persisted), `LLDAP_TUI_THEME`, `LLDAP_TUI_THEMES_DIR`, and `BUBBLETEA_LOG`.
+Useful flags: `--url`, `--username`, `--theme`, `--config`, `--demo`, `--no-mouse`, `--log-file`, `--log-level`, `--version`.
+
+Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_TUI_PASSWORD` (never persisted), `LLDAP_TUI_THEME`, `LLDAP_TUI_THEMES_DIR`, `LLDAP_TUI_TOKEN_STORAGE` (`keyring` | `file` | `none`), `LLDAP_TUI_MOUSE`, `LLDAP_TUI_LOG`, `LLDAP_TUI_LOG_LEVEL`, and `BUBBLETEA_LOG`.
 
 ## Keybindings
 
@@ -52,11 +57,15 @@ Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_T
 | `tab` / `l` / `→` | Next tab |
 | `shift+tab` / `h` / `←` | Previous tab |
 | `1`, `2`, `3` | Jump to Users / Groups / Schema |
+| `/` | Filter current list |
 | `t` | Cycle theme |
 | `T` | Open theme picker (live preview) |
 | `r` | Refresh data from LLDAP |
+| `L` | Sign out / switch server |
 | `?` | Toggle full help |
 | `q` / `ctrl+c` | Quit |
+
+Mouse works everywhere out of the box: click tabs, rows, badges, and modal buttons; double-click rows to activate; scroll whichever pane your cursor hovers over without clicking first; drag the split-pane border to resize; and click outside any modal to dismiss it.
 
 ## Theming
 
@@ -66,6 +75,7 @@ Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), 
 
 | Doc | What's inside |
 | --- | --- |
+| [TUI Components (`internal/tui/README.md`)](internal/tui/README.md) | Component catalog, event routing, hit-zone IDs, and modal keyboard + mouse contract |
 | [Bubble Tea v2 & Elm Guide](docs/bubbletea-and-elm.md) | Friendly primer on The Elm Architecture using real code from this repo |
 | [Architecture](docs/architecture.md) | Package map, auth/session lifecycle, token storage policy, logging & theming |
 | [Theming](docs/theming.md) | All 16 palette tokens, presets, and custom JSON theme examples |
@@ -75,8 +85,8 @@ Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), 
 ## Roadmap Snapshot
 
 - [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logo
-- [ ] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, `micro`-style mouse foundation, interactive masked Login view
-- [ ] **Phase 2:** Live `/` filtering, Users & Groups CRUD (`huh/v2` forms), membership management
+- [x] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, `micro`-style mouse foundation, interactive masked Login view
+- [ ] **Phase 2:** Users & Groups CRUD (`huh/v2` forms), membership management
 - [ ] **Phase 3:** Pure-Go `opaque-ke 0.7` password changes, email password reset, non-admin self-service
 - [ ] **Phase 4:** Custom schema/attribute CRUD, avatars, multi-server profiles, command palette
 
