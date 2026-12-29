@@ -1,6 +1,6 @@
 bin/
 dist/
-lldap-tui
+/lldap-tui
 *.out
 coverage.txt
 .env
