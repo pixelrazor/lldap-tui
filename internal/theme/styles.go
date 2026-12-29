@@ -2,33 +2,47 @@ package theme
 
 import (
 	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 )
 
-// Styles contains all [lipgloss.Style] values and [help.Styles] derived from a
-// [Theme]'s semantic [Palette].
+// Styles contains all [lipgloss.Style] values, [help.Styles], and
+// [textinput.Styles] derived from a [Theme]'s semantic [Palette].
 type Styles struct {
 	Header       lipgloss.Style
 	Title        lipgloss.Style
 	Badge        lipgloss.Style
+	BadgeHover   lipgloss.Style
 	BadgeOK      lipgloss.Style
 	BadgeWarn    lipgloss.Style
 	BadgeErr     lipgloss.Style
 	TabBar       lipgloss.Style
 	TabActive    lipgloss.Style
 	TabInactive  lipgloss.Style
+	TabHover     lipgloss.Style
 	Panel        lipgloss.Style
 	PanelFocused lipgloss.Style
+	Divider      lipgloss.Style
+	DividerHover lipgloss.Style
 	SectionTitle lipgloss.Style
 	ListItem     lipgloss.Style
+	ListHover    lipgloss.Style
 	ListSelected lipgloss.Style
 	DetailKey    lipgloss.Style
 	DetailValue  lipgloss.Style
 	Muted        lipgloss.Style
+	Button       lipgloss.Style
+	ButtonActive lipgloss.Style
+	ButtonHover  lipgloss.Style
+	Checkbox     lipgloss.Style
+	ToastOK      lipgloss.Style
+	ToastWarn    lipgloss.Style
+	ToastErr     lipgloss.Style
 	Modal        lipgloss.Style
 	ModalTitle   lipgloss.Style
 	StatusBar    lipgloss.Style
 	Help         help.Styles
+	TextInput    textinput.Styles
 }
 
 // BuildStyles constructs a complete [Styles] set from t.
@@ -148,6 +162,73 @@ func BuildStyles(t Theme) Styles {
 			FullKey:        helpKey,
 			FullDesc:       helpDesc,
 			FullSeparator:  helpSep,
+		},
+		BadgeHover: lipgloss.NewStyle().
+			Background(selectionBg).
+			Foreground(accent).
+			Bold(true).
+			Padding(0, 1),
+		TabHover: lipgloss.NewStyle().
+			Background(surfaceAlt).
+			Foreground(text).
+			Padding(0, 2),
+		Divider: lipgloss.NewStyle().
+			Foreground(border),
+		DividerHover: lipgloss.NewStyle().
+			Foreground(accent).
+			Bold(true),
+		ListHover: lipgloss.NewStyle().
+			Background(surfaceAlt).
+			Foreground(text).
+			Padding(0, 1),
+		Button: lipgloss.NewStyle().
+			Background(surfaceAlt).
+			Foreground(text).
+			Padding(0, 2),
+		ButtonHover: lipgloss.NewStyle().
+			Background(selectionBg).
+			Foreground(accent).
+			Bold(true).
+			Padding(0, 2),
+		ButtonActive: lipgloss.NewStyle().
+			Background(accent).
+			Foreground(textInverse).
+			Bold(true).
+			Padding(0, 2),
+		Checkbox: lipgloss.NewStyle().
+			Foreground(text),
+		ToastOK: lipgloss.NewStyle().
+			Background(success).
+			Foreground(textInverse).
+			Bold(true).
+			Padding(0, 2),
+		ToastWarn: lipgloss.NewStyle().
+			Background(warning).
+			Foreground(textInverse).
+			Bold(true).
+			Padding(0, 2),
+		ToastErr: lipgloss.NewStyle().
+			Background(errColor).
+			Foreground(textInverse).
+			Bold(true).
+			Padding(0, 2),
+		TextInput: textinput.Styles{
+			Focused: textinput.StyleState{
+				Placeholder: lipgloss.NewStyle().Foreground(textMuted),
+				Suggestion:  lipgloss.NewStyle().Foreground(textMuted),
+				Prompt:      lipgloss.NewStyle().Foreground(accent).Bold(true),
+				Text:        lipgloss.NewStyle().Foreground(text),
+			},
+			Blurred: textinput.StyleState{
+				Placeholder: lipgloss.NewStyle().Foreground(textMuted),
+				Suggestion:  lipgloss.NewStyle().Foreground(textMuted),
+				Prompt:      lipgloss.NewStyle().Foreground(textMuted),
+				Text:        lipgloss.NewStyle().Foreground(textMuted),
+			},
+			Cursor: textinput.CursorStyle{
+				Color: accent,
+				Blink: true,
+			},
 		},
 	}
 }

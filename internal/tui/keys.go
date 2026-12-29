@@ -13,9 +13,11 @@ type KeyMap struct {
 	TabUsers    key.Binding
 	TabGroups   key.Binding
 	TabSchema   key.Binding
+	Filter      key.Binding
 	CycleTheme  key.Binding
 	ThemePicker key.Binding
 	Refresh     key.Binding
+	Logout      key.Binding
 	Help        key.Binding
 	Quit        key.Binding
 }
@@ -51,6 +53,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("3"),
 			key.WithHelp("3", "schema"),
 		),
+		Filter: key.NewBinding(
+			key.WithKeys("/"),
+			key.WithHelp("/", "filter"),
+		),
 		CycleTheme: key.NewBinding(
 			key.WithKeys("t"),
 			key.WithHelp("t", "cycle theme"),
@@ -62,6 +68,10 @@ func DefaultKeyMap() KeyMap {
 		Refresh: key.NewBinding(
 			key.WithKeys("r"),
 			key.WithHelp("r", "refresh"),
+		),
+		Logout: key.NewBinding(
+			key.WithKeys("L"),
+			key.WithHelp("L", "logout"),
 		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),
@@ -76,14 +86,15 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns a compact list of bindings for the footer bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.NextTab, k.CycleTheme, k.ThemePicker, k.Refresh, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.NextTab, k.Filter, k.ThemePicker, k.Refresh, k.Logout, k.Help, k.Quit}
 }
 
 // FullHelp returns grouped bindings for expanded help mode.
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PrevTab, k.NextTab},
-		{k.TabUsers, k.TabGroups, k.TabSchema, k.Refresh},
-		{k.CycleTheme, k.ThemePicker, k.Help, k.Quit},
+		{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
+		{k.CycleTheme, k.ThemePicker, k.Refresh, k.Logout},
+		{k.Help, k.Quit},
 	}
 }

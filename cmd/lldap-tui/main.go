@@ -13,6 +13,7 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/logging"
+	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui"
 )
@@ -29,6 +30,8 @@ func main() {
 		flagConfig   = flag.String("config", "", "Path to config.json")
 		flagLogFile  = flag.String("log-file", envLog.FilePath, "Write structured TUI logs to this file (env: LLDAP_TUI_LOG)")
 		flagLogLevel = flag.String("log-level", envLog.Level, "Log level: debug, info, warn, error (env: LLDAP_TUI_LOG_LEVEL)")
+		flagNoMouse  = flag.Bool("no-mouse", false, "Disable mouse tracking")
+		flagDemo     = flag.Bool("demo", false, "Start directly in demo mode")
 		flagVersion  = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
@@ -80,6 +83,21 @@ func main() {
 	if *flagTheme != "" {
 		cfg.Theme = *flagTheme
 	}
+	if *flagNoMouse {
+		f := false
+		cfg.Mouse = &f
+	}
+
+	policy, err := session.ParsePolicy(cfg.TokenStorage)
+	if err != nil {
+		cliLog.Error("invalid token storage policy", "value", cfg.TokenStorage, "err", err)
+		os.Exit(1)
+	}
+	store, err := session.NewStore(policy, "")
+	if err != nil {
+		cliLog.Error("failed to initialize session store", "policy", policy, "err", err)
+		os.Exit(1)
+	}
 
 	reg := theme.NewRegistry()
 	if err := reg.LoadDir(cfg.ThemesDir); err != nil {
@@ -92,29 +110,40 @@ func main() {
 		"config", cfgPath,
 		"themes", len(reg.List()),
 		"url", cfg.URL,
+		"token_storage", policy,
+		"mouse", cfg.MouseEnabled(),
 	)
 
 	var client *lldap.Client
-	if cfg.URL != "" {
+	if !*flagDemo && cfg.URL != "" {
 		timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
-		client = lldap.NewClient(cfg.URL, lldap.WithTimeout(timeout))
 		if password := config.PasswordFromEnv(); cfg.Username != "" && password != "" {
+			client = lldap.NewClient(cfg.URL, lldap.WithTimeout(timeout))
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			_, err := client.Login(ctx, cfg.Username, password)
+			tokens, loginErr := client.Login(ctx, cfg.Username, password)
 			cancel()
-			if err != nil {
-				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "err", err)
+			if loginErr != nil {
+				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "err", loginErr)
 				os.Exit(1)
+			}
+			if tokens.RefreshToken != "" && store.Policy() != session.PolicyNone {
+				sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = store.Set(sctx, cfg.URL, cfg.Username, tokens.RefreshToken)
+				scancel()
 			}
 			tuiLog.Info("authenticated via environment credentials", "url", cfg.URL, "user", cfg.Username)
 		}
 	}
 
 	app := tui.NewApp(tui.Options{
-		Config:   cfg,
-		Registry: reg,
-		Client:   client,
-		Version:  version,
+		Config:       cfg,
+		ConfigPath:   cfgPath,
+		Registry:     reg,
+		Client:       client,
+		SessionStore: store,
+		Logger:       tuiLog,
+		Version:      version,
+		DemoMode:     *flagDemo,
 	})
 
 	p := tea.NewProgram(app)

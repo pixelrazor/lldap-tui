@@ -75,15 +75,28 @@ Keeping auth behind a clean seam in `internal/lldap` lets us ship fast, clean da
 
 Inspired by the effortless feel of the [`micro`](https://micro-editor.github.io/) terminal editor, mouse support is built into the TUI foundation rather than bolted on later:
 
-- **Native Bubble Tea v2 mouse mode**: `View()` sets `v.MouseMode = tea.MouseModeAllMotion` by default (configurable via `"mouse": false` in `config.json` or `--no-mouse`). This delivers SGR-mode click, release, wheel, drag, and hover events across modern terminals.
+- **Native Bubble Tea v2 mouse mode**: `View()` sets `v.MouseMode = tea.MouseModeAllMotion` by default (configurable via `"mouse": false` in `config.json`, `LLDAP_TUI_MOUSE=false`, or `--no-mouse`). This delivers SGR-mode click, release, wheel, drag, and hover events across modern terminals.
 - **Hit-zone registry (`internal/tui/layout`)**: Instead of scattering fragile `if msg.Y == 3` math across handlers, rendered panes, tabs, list rows, header pills, split dividers, and modal buttons register their `Rect` bounds during layout/render.
 - **Consistent interactions across every view**:
-  - Single-click tabs, list rows, header theme pill, and modal/form buttons
-  - Double-click list rows to open or edit
+  - Single-click tabs, list rows, header pills, and modal/form buttons
+  - Double-click list rows (within `400ms`) to open or activate
   - Scroll whichever pane the cursor is over **without clicking to focus first**
   - Drag the split-pane border to resize list vs. detail panes
   - Subtle hover highlights on clickable targets
   - Click outside a modal to dismiss it cleanly; click any form input to focus it
+
+### How It Works Under the Hood
+
+1. **Shared `*layout.Registry` lifecycle**: `App` owns a pointer `zones *layout.Registry`, calls `zones.Reset()` at the start of `App.View()`, records rectangles in paint order during render, and queries `zones.Hit(x, y)` on the next `Update()`. Using a pointer lets value-receiver `View()` methods populate hit-zones without breaking Bubble Tea value semantics.
+2. **Reverse z-order hit-testing**: `Registry.Hit(x, y)` walks recorded zones in **reverse registration order** so the last-registered zone wins:
+   - Top chrome (`header.theme`, `header.auth`, `tab.0`–`tab.2`) registers first.
+   - Pane containers (`pane.list`, `pane.detail`, `pane.divider`) **must** register before child rows (`list.row.<idx>`).
+   - Modal overlays (`modal.confirm`, `modal.themepicker`, then their buttons/items) **must** register last so they intercept events above everything underneath.
+3. **Self-contained modal & view input encapsulation**: Interactive modals (`confirm`, `themepicker`) and views (`login`, `directory`) wrap **both** keyboard (`tea.KeyPressMsg`) and mouse (`tea.MouseMotionMsg`, `tea.MouseClickMsg`, `tea.MouseWheelMsg`) handling in their own `Update(msg, zones)` and register their own bounds + child controls in `View(..., zones)`. Root `App.Update` short-circuits key and mouse events to the active modal (`themepicker` → `confirm`) first; modals implement click-outside-to-dismiss by checking whether the hit falls outside their own zone prefix (`modal.confirm`/`confirm.*`, `modal.themepicker`/`themepicker.*`).
+4. **Absolute screen coordinates via `originY`**: Sub-views rendered beneath top chrome (header, tab bar, optional filter bar) accept an `originY` row offset in `View(...)` so every registered `Rect` matches real terminal coordinates.
+5. **Divider drag & scroll-under-cursor**: `App` handles dragging the 3-column `pane.divider` grab target (`draggingDivider`, clamping `splitRatio` to `[0.22, 0.65]`, ending on `tea.MouseReleaseMsg`). `directory.Model` routes `tea.MouseWheelMsg` to `pane.detail` vs. `pane.list` based on cursor hit without requiring a click to focus.
+
+For the complete table of components, hit-zone IDs, and emitted messages, see [`internal/tui/README.md`](../internal/tui/README.md).
 
 ## Logging (`charm.land/log/v2`)
 

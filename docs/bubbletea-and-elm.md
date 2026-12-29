@@ -36,6 +36,8 @@ func (m App) Init() tea.Cmd {
 	cmds := []tea.Cmd{tea.RequestBackgroundColor}
 	if m.connected {
 		cmds = append(cmds, m.fetchDataCmd())
+	} else if m.pendingAuth {
+		cmds = append(cmds, m.tryCachedRefreshCmd())
 	}
 	return tea.Batch(cmds...)
 }
@@ -66,36 +68,47 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case dataLoadedMsg:
-		if msg.err != nil {
-			m.errMsg = msg.err.Error()
+	case DataLoadedMsg:
+		if msg.Err != nil {
+			m.errMsg = msg.Err.Error()
 			return m, nil
 		}
-		m.users, m.groups, m.schema = msg.users, msg.groups, msg.schema
+		m.rawUsers, m.rawGroups, m.rawSchema = msg.Users, msg.Groups, msg.Schema
+		m.refreshViewItems()
 		return m, nil
 
 	case tea.KeyPressMsg:
-		if m.showThemePicker {
-			return m.updateThemePicker(msg)
+		if m.picker.IsOpen() {
+			var cmd tea.Cmd
+			m.picker, cmd = m.picker.Update(msg, m.zones)
+			return m, cmd
 		}
-		return m.updateNormal(msg)
+		// ... route to confirm modal, filter bar, global keys, or active view
 	}
 	return m, nil
 }
 ```
 
-Notice how clean `dataLoadedMsg` is: `fetchDataCmd()` executes HTTP requests in a background goroutine and returns a `dataLoadedMsg`. **Never block inside `Update`** (no HTTP calls, no `time.Sleep`, no disk writes)—wrap I/O in a `tea.Cmd` instead.
+Notice how clean `DataLoadedMsg` is: `fetchDataCmd()` executes HTTP requests in a background goroutine and returns a `DataLoadedMsg`. **Never block inside `Update`** (no HTTP calls, no `time.Sleep`, no disk writes)—wrap I/O in a `tea.Cmd` instead.
 
 ### 3. `View() tea.View`
 
-`View` should be a **pure function of your model**: given the same `App` struct, it returns the same rendered terminal screen. No network calls, no state mutations.
+`View` renders the current model into a declarative `tea.View` (no network calls, no state mutations other than resetting and populating the `*layout.Registry` hit-zones for the next input turn):
 
 ```go
 func (m App) View() tea.View {
-	// Compose header, tabBar, body, and footer with Lip Gloss v2...
+	if m.zones != nil {
+		m.zones.Reset()
+	}
+	// Compose header, tabBar, body, footer (and any open modal last)...
 	v := tea.NewView(screen)
 	v.AltScreen = true
 	v.WindowTitle = "lldap-tui"
+	if m.mouseEnabled {
+		v.MouseMode = tea.MouseModeAllMotion
+	} else {
+		v.MouseMode = tea.MouseModeNone
+	}
 	return v
 }
 ```
@@ -130,23 +143,22 @@ Bubble Tea v2 treats mouse input as typed messages alongside keyboard events—n
    v.AltScreen = true
    v.MouseMode = tea.MouseModeAllMotion // clicks, releases, wheel, drag, and hover
    ```
-2. Handle `tea.MouseClickMsg`, `tea.MouseReleaseMsg`, `tea.MouseWheelMsg`, and `tea.MouseMotionMsg` right inside `Update(msg)`:
-   ```go
-   case tea.MouseClickMsg:
-   	if msg.Button == tea.MouseLeft {
-   		// Look up the clicked region in our Rect hit-zone registry.
-   	}
-   case tea.MouseWheelMsg:
-   	// Scroll whichever pane sits under (msg.X, msg.Y), even without clicking first.
-   ```
+2. Record rendered bounds in a shared `*layout.Registry` (`App.zones`):
+   - `App.View()` calls `m.zones.Reset()` at the start of each frame and passes `m.zones` down to chrome, views, and modals.
+   - Because `zones` is a pointer, value-receiver `View()` methods can register `layout.Rect` entries without breaking TEA value semantics.
+3. Watch the **reverse z-order** rule: `zones.Hit(x, y)` walks zones **backwards** so the last-registered zone wins. Register containers (`pane.list`, `pane.detail`, `pane.divider`) *before* child items (`list.row.<idx>`), and render/register modals *last* so they intercept pointer events above everything underneath.
+4. Handle `tea.MouseClickMsg`, `tea.MouseReleaseMsg`, `tea.MouseWheelMsg`, and `tea.MouseMotionMsg` right inside `Update(msg, zones)`.
 
-## Composing Sub-Models as the App Grows
+## Composing Sub-Models (and Wrapping Keyboard + Mouse Together)
 
-As we add Login, Users CRUD, Groups CRUD, Schema management, and reusable modals, `internal/tui/app.go` stays thin by composing **sub-models**:
+`internal/tui/app.go` stays thin by composing **sub-models** in `internal/tui/components/` and `internal/tui/views/`:
 
-- **Messages flow down:** `App.Update` delegates key presses and resize messages to the active view or open modal.
-- **Intents flow up:** A child view (for example, `views/login`) performs its own form validation and returns a typed intent message like `loginSucceededMsg` or `openConfirmMsg`. `App.Update` coordinates cross-view transitions, toasts, and session updates.
+- **Messages flow down:** `App.Update` short-circuits both keyboard and mouse events to the active modal (`themepicker` → `confirm`) before chrome or the active view.
+- **Modals own both keyboard and mouse:** Take [`confirm.Model`](../internal/tui/components/confirm/confirm.go) and [`themepicker.Model`](../internal/tui/components/themepicker/themepicker.go) — each handles its own `tea.KeyPressMsg`, `tea.MouseMotionMsg`, `tea.MouseClickMsg` (including click-outside-to-dismiss when a hit lands outside its own zone prefix), and `tea.MouseWheelMsg`, and registers its own button/item zones inside `View(width, height, zones)`.
+- **Intents flow up:** Child views and modals never mutate `App`. Instead, they return a typed intent message such as `confirm.ResultMsg`, `themepicker.SelectedMsg`, `directory.ActivateMsg`, or `login.SuccessMsg`, and `App.Update` coordinates transitions, persistence, and toasts.
 - **Styles flow down:** Whenever the active theme changes, `App` pushes the new `theme.Styles` down so every view updates live.
+
+For the complete catalog of components, hit-zone IDs, and emitted messages, see [`internal/tui/README.md`](../internal/tui/README.md).
 
 ## Testing Without a Terminal
 
@@ -154,7 +166,7 @@ One of the biggest perks of TEA is how easy testing is—no PTY, no screen scrap
 
 ```go
 func TestTabSwitching(t *testing.T) {
-	app := NewApp(Options{Config: config.DefaultConfig(), Registry: theme.NewRegistry()})
+	app := NewApp(Options{Config: config.DefaultConfig(), Registry: theme.NewRegistry(), DemoMode: true})
 
 	m, _ := app.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
 	got := m.(App)
@@ -164,4 +176,15 @@ func TestTabSwitching(t *testing.T) {
 }
 ```
 
-See [`internal/tui/app_test.go`](../internal/tui/app_test.go) for full examples covering tab switching, theme cycling, live-preview cancel/confirm, and `tea.View` output assertions.
+You can test **mouse interactions** the exact same way by rendering into a `*layout.Registry` first and then sending synthetic `tea.MouseClickMsg` or `tea.MouseWheelMsg` events (from [`internal/tui/components/confirm/confirm_test.go`](../internal/tui/components/confirm/confirm_test.go)):
+
+```go
+zones := layout.NewRegistry()
+_ = m.View(80, 24, zones)
+
+// Clicking outside cancels the modal.
+got, cmd := m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft}, zones)
+res := cmd().(ResultMsg)
+```
+
+See [`internal/tui/app_test.go`](../internal/tui/app_test.go), [`internal/tui/components/confirm/confirm_test.go`](../internal/tui/components/confirm/confirm_test.go), and [`internal/tui/views/directory/directory_test.go`](../internal/tui/views/directory/directory_test.go) for full examples covering tabs, themes, modals, click/double-click, and scroll-under-cursor.

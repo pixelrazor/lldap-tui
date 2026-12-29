@@ -1,0 +1,93 @@
+# `internal/tui` — Components & Interaction Model
+
+`internal/tui` implements the Bubble Tea v2 terminal UI for `lldap-tui`. It stays easy to navigate by keeping the root model thin, isolating reusable widgets and modals in `components/`, and isolating top-level screens in `views/`.
+
+New to Bubble Tea or The Elm Architecture? Start with [docs/bubbletea-and-elm.md](../../docs/bubbletea-and-elm.md).
+
+## Event Routing Flow
+
+Every keyboard and mouse event flows through `App.Update` in strict priority order:
+
+```mermaid
+flowchart TD
+    Input["Input Event (Key / Mouse)"] --> Root["App.Update"]
+    Root --> Modal{"Modal open?\n(themepicker -> confirm)"}
+    Modal -- Yes --> ActiveModal["Modal Update(msg, zones)\n(owns kb + mouse + click-outside)"]
+    Modal -- No --> Chrome{"Left-click / hover\non chrome zone?"}
+    Chrome -- Yes --> ChromeAction["header.theme / header.auth /\ntab.0..2 / pane.divider drag"]
+    Chrome -- No --> ActiveView["Active View Update(msg, zones)\n(login or directory)"]
+    ActiveModal -. "typed intent msg" .-> Root
+    ActiveView -. "typed intent msg" .-> Root
+```
+
+- **Priority:** Open modals intercept events before chrome or workspace views (`themepicker` takes precedence over `confirm`).
+- **One-way data flow:** Components never mutate `App` directly. They emit typed intent messages (such as `confirm.ResultMsg` or `login.SuccessMsg`) that `App.Update` handles to coordinate transitions, persistence, and toasts.
+
+## Mouse & Modal Architecture
+
+Mouse support is inspired by the [`micro`](https://micro-editor.github.io/) terminal editor and enabled via `v.MouseMode = tea.MouseModeAllMotion` (disable with `--no-mouse` or `"mouse": false` in `config.json`).
+
+### 1. Shared `*layout.Registry`
+
+`App` holds a pointer to a [`layout.Registry`](layout/layout.go) (`zones`). At the start of every `App.View()` pass, `zones.Reset()` clears previous rectangles; chrome, views, and modals then record their `layout.Rect` bounds as they render. On the next `Update()`, handlers query `zones.Hit(msg.X, msg.Y)`.
+
+Holding a pointer lets Bubble Tea value-receiver `View()` methods record hit-zones without breaking Elm Architecture value semantics.
+
+### 2. Reverse Z-Order Hit-Testing
+
+`Registry.Hit(x, y)` walks recorded zones in **reverse registration order** so the last-registered (topmost) zone wins. Because of that, render/registration order matters:
+
+1. **Chrome first:** `header.theme`, `header.auth`, `tab.0`, `tab.1`, `tab.2`.
+2. **Pane containers before children:** `pane.list`, `pane.detail`, and `pane.divider` **must** be registered before `list.row.<idx>`, otherwise the list container would swallow clicks meant for its rows.
+3. **Modals last:** `modal.confirm` / `modal.themepicker`, followed immediately by their buttons or items (`confirm.cancel`, `confirm.ok`, `themepicker.item.<idx>`), register last so overlays intercept pointer events above everything underneath.
+
+### 3. Unified Keyboard + Mouse Encapsulation
+
+Interactive modals and views wrap **both** keyboard (`tea.KeyPressMsg`) and mouse (`tea.MouseMotionMsg`, `tea.MouseClickMsg`, `tea.MouseWheelMsg`) handling in their own `Update(msg, zones)` and register their own bounds and controls in `View(..., zones)`:
+
+- **Self-contained controls:** You don't have to wire a modal's click math inside `app.go` — the modal itself knows its buttons, hover state, and key bindings.
+- **Click-outside-to-dismiss:** Modals handle left-clicks outside their own zone prefix (anything other than `modal.confirm` / `confirm.*` or `modal.themepicker` / `themepicker.*`) by closing and emitting their cancel result.
+
+### 4. Absolute Coordinates via `originY`
+
+Sub-views rendered beneath top chrome (header, tab bar, optional filter bar) receive an `originY` row offset in `View(...)` so every registered `layout.Rect` lines up with actual terminal cell coordinates.
+
+## Component Catalog
+
+### Core (`internal/tui`)
+
+| File / Package | Responsibility | Key Types & Hit-Zones |
+| --- | --- | --- |
+| [`app.go`](app.go) | Thin root `tea.Model` coordinator: mode switching (`modeLogin` / `modeWorkspace`), modal routing priority, chrome actions, split-pane divider drag (`splitRatio` clamped to `[0.22, 0.65]`, released on `tea.MouseReleaseMsg`), theme persistence, and data loading | `App`, `Options`, `Tab`; zones `header.theme`, `header.auth`, `tab.0`–`tab.2` |
+| [`keys.go`](keys.go) | Global keybindings implementing `bubbles/v2/help.KeyMap` | `KeyMap`, `DefaultKeyMap` |
+| [`messages.go`](messages.go) | Shared cross-view `tea.Msg` contracts | `DataLoadedMsg`, `LoginSuccessMsg`, `EnterDemoModeMsg`, `LogoutRequestedMsg`, `ThemePreviewMsg`, `ThemeSelectedMsg`, `ThemeCancelledMsg`, `ToastMsg`, `ConfirmResultMsg` |
+| [`layout/`](layout/layout.go) | Rectangular hit-zone registry with reverse z-order lookup | `Rect`, `Zone`, `Registry` (`Reset`, `Register`, `Hit`) |
+
+### Reusable Components (`internal/tui/components`)
+
+| Component | Behavior (Keyboard + Mouse) | Hit-Zones | Emitted Messages |
+| --- | --- | --- | --- |
+| [`confirm/`](components/confirm/confirm.go) | Centered yes/no modal. **Keys:** `y`/`Y` confirm, `n`/`N`/`esc` cancel, `left`/`right`/`h`/`l`/`tab`/`shift+tab` toggle focus, `enter` submit. **Mouse:** button hover highlight, click `Cancel`/`Confirm`, click outside modal to cancel | `modal.confirm`, `confirm.cancel`, `confirm.ok` | `confirm.ResultMsg{ID, Confirmed}` |
+| [`themepicker/`](components/themepicker/themepicker.go) | Live-preview theme selector modal. **Keys:** `j`/`k`/`↓`/`↑` preview, `enter` apply, `esc`/`T` cancel & restore. **Mouse:** hover to preview, wheel to scroll/preview, click item to apply, click outside modal to cancel | `modal.themepicker`, `themepicker.item.<idx>` | `themepicker.PreviewMsg`, `themepicker.SelectedMsg`, `themepicker.CancelledMsg` |
+| [`filter/`](components/filter/filter.go) | Inline `/` live filter bar powered by `bubbles/v2/textinput`. Managed by `App` when active; blurs while preserving query on submit or clears on cancel | *(none — keyboard focused)* | *(forwards `textinput` cmds)* |
+| [`toast/`](components/toast/toast.go) | Transient auto-dismissing status banner (`KindInfo`, `KindWarn`, `KindError`) using sequence-guarded `tea.Tick` so newer toasts aren't cleared by older timers | *(none — passive banner)* | `toast.DismissMsg` |
+
+### Views (`internal/tui/views`)
+
+| View | Behavior (Keyboard + Mouse) | Hit-Zones | Emitted Messages |
+| --- | --- | --- | --- |
+| [`login/`](views/login/login.go) | Interactive auth form with URL, username, masked password (`EchoPassword`, `•`), Remember session checkbox, Submit button, and Demo Mode button. **Keys:** `tab`/`shift+tab`/`↑`/`↓` focus, `space` toggle Remember, `ctrl+d` demo mode, `enter` submit. **Mouse:** hover highlight, click any field to focus, click checkbox to toggle, click Submit or Demo Mode | `login.url`, `login.user`, `login.pass`, `login.remember`, `login.submit`, `login.demo` | `login.SuccessMsg`, `login.DemoMsg` |
+| [`directory/`](views/directory/directory.go) | Reusable split-pane list + detail view (single-pane below 80 cols). **Keys:** `j`/`k`/`↓`/`↑` navigate, `enter` activate. **Mouse:** row hover, single-click select, double-click within `400ms` to activate, scroll wheel over whichever pane is under the cursor (**no click-to-focus needed**), 3-column `pane.divider` grab target (drag handled by `App`) | `pane.list`, `pane.detail`, `pane.divider` *(registered first)*, `list.row.<idx>` *(registered after)* | `directory.ActivateMsg{Item}` |
+| [`users/`](views/users) | Thin adapter converting `[]lldap.User` + filter query into `[]directory.Item` | *(delegated to `directory`)* | *(delegated to `directory`)* |
+| [`groups/`](views/groups) | Thin adapter converting `[]lldap.Group` + filter query into `[]directory.Item` | *(delegated to `directory`)* | *(delegated to `directory`)* |
+| [`schema/`](views/schema) | Thin adapter converting `*lldap.Schema` + filter query into `[]directory.Item` | *(delegated to `directory`)* | *(delegated to `directory`)* |
+
+## Adding a New Component or Modal
+
+Follow this checklist so new components fit naturally with theming, keyboard navigation, and mouse support:
+
+1. **Themeable API:** Expose `New(styles theme.Styles)` and `SetStyles(theme.Styles)` so live theme previews propagate cleanly.
+2. **Wrap keyboard + mouse together:** Handle `tea.KeyPressMsg`, `tea.MouseMotionMsg`, `tea.MouseClickMsg`, and (if scrollable) `tea.MouseWheelMsg` inside `Update(msg tea.Msg, zones *layout.Registry)`.
+3. **Register zones in paint order:** Call `zones.Register` inside `View(..., zones *layout.Registry)` — containers before child items, `originY` applied when below chrome, and modals rendered/registered last with click-outside-to-dismiss.
+4. **Emit intents upward:** Return typed `tea.Msg` values instead of mutating parent state or performing I/O directly inside `Update`.
+5. **Test without a PTY:** Render via `View(..., zones)` to populate a `*layout.Registry`, then send synthetic `tea.KeyPressMsg` and `tea.Mouse*Msg` events (including click-outside-to-dismiss for modals). See [`confirm_test.go`](components/confirm/confirm_test.go) and [`directory_test.go`](views/directory/directory_test.go).
