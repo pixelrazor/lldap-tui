@@ -2,11 +2,13 @@ package lldap
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoginStoresTokens(t *testing.T) {
@@ -177,4 +179,130 @@ func TestHTTPErrorAndGraphQLError(t *testing.T) {
 			t.Fatalf("expected graphql error, got %v", err)
 		}
 	})
+}
+
+func TestRefreshLogoutAndSettings(t *testing.T) {
+	var sawRefresh, sawLogout bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/refresh":
+			sawRefresh = true
+			if r.Header.Get("refresh-token") != "rt-old" {
+				t.Fatalf("expected refresh-token rt-old, got %q", r.Header.Get("refresh-token"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"jwt-fresh"}`))
+		case "/auth/logout":
+			sawLogout = true
+			if r.Header.Get("refresh-token") != "rt-old" {
+				t.Fatalf("expected logout refresh-token rt-old, got %q", r.Header.Get("refresh-token"))
+			}
+			w.WriteHeader(http.StatusOK)
+		case "/settings":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"password_reset_enabled":true}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	var callbackTokens AuthTokens
+	client := NewClient(
+		srv.URL,
+		WithToken("jwt-old"),
+		WithRefreshToken("rt-old"),
+		WithOnTokenRefreshed(func(tok AuthTokens) { callbackTokens = tok }),
+	)
+
+	tokens, err := client.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh failed: %v", err)
+	}
+	if tokens.Token != "jwt-fresh" || tokens.RefreshToken != "rt-old" {
+		t.Fatalf("unexpected refreshed tokens: %+v", tokens)
+	}
+	if callbackTokens.Token != "jwt-fresh" {
+		t.Fatalf("expected refresh callback to run, got %+v", callbackTokens)
+	}
+
+	settings, err := client.GetSettings(context.Background())
+	if err != nil {
+		t.Fatalf("GetSettings failed: %v", err)
+	}
+	if !settings.PasswordResetEnabled {
+		t.Fatal("expected PasswordResetEnabled to be true")
+	}
+
+	if err := client.Logout(context.Background()); err != nil {
+		t.Fatalf("Logout failed: %v", err)
+	}
+	if client.Token() != "" || client.RefreshToken() != "" {
+		t.Fatal("expected tokens to be cleared after logout")
+	}
+	if !sawRefresh || !sawLogout {
+		t.Fatalf("expected refresh and logout requests: refresh=%v logout=%v", sawRefresh, sawLogout)
+	}
+}
+
+func TestDoGraphQLAutoRefreshesOn401(t *testing.T) {
+	var gqlCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/graphql":
+			gqlCalls++
+			if gqlCalls == 1 {
+				http.Error(w, "expired", http.StatusUnauthorized)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer jwt-new" {
+				t.Fatalf("expected retried bearer jwt-new, got %q", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"apiVersion":"1.2.3"}}`))
+		case "/auth/refresh":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"jwt-new","refreshToken":"rt-new"}`))
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, WithToken("jwt-expired"), WithRefreshToken("rt-old"))
+	ver, err := client.APIVersion(context.Background())
+	if err != nil {
+		t.Fatalf("APIVersion failed after refresh: %v", err)
+	}
+	if ver != "1.2.3" || gqlCalls != 2 || client.RefreshToken() != "rt-new" {
+		t.Fatalf("unexpected retry state: ver=%q calls=%d rt=%q", ver, gqlCalls, client.RefreshToken())
+	}
+}
+
+func TestParseJWTClaims(t *testing.T) {
+	now := time.Now().UTC()
+	payload, err := json.Marshal(JWTClaims{
+		Exp:    now.Add(time.Hour).Unix(),
+		User:   "alice",
+		Groups: []string{GroupAdmin, GroupPasswordManager},
+	})
+	if err != nil {
+		t.Fatalf("marshal claims: %v", err)
+	}
+	tok := "hdr." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+
+	claims, err := ParseJWTClaims(tok)
+	if err != nil {
+		t.Fatalf("ParseJWTClaims failed: %v", err)
+	}
+	if claims.User != "alice" || !claims.IsAdmin() || !claims.IsPasswordManager() {
+		t.Fatalf("unexpected claims: %+v", claims)
+	}
+	if claims.IsExpired(now) {
+		t.Fatal("expected claims not to be expired")
+	}
+	if !claims.IsExpired(now.Add(2 * time.Hour)) {
+		t.Fatal("expected claims to be expired in 2h")
+	}
+	if _, err := ParseJWTClaims("not-a-jwt"); err == nil {
+		t.Fatal("expected error for malformed JWT")
+	}
 }
