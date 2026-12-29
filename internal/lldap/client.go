@@ -1,0 +1,439 @@
+package lldap
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const defaultClientTimeout = 15 * time.Second
+
+// Option configures a Client instance.
+type Option func(*Client)
+
+// WithHTTPClient sets a custom HTTP client.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) {
+		if hc != nil {
+			c.httpClient = hc
+		}
+	}
+}
+
+// WithToken sets the initial bearer JWT token.
+func WithToken(token string) Option {
+	return func(c *Client) {
+		c.token = token
+	}
+}
+
+// WithTimeout configures the default HTTP client timeout.
+func WithTimeout(timeout time.Duration) Option {
+	return func(c *Client) {
+		if timeout > 0 {
+			c.httpClient.Timeout = timeout
+		}
+	}
+}
+
+// Client communicates with an LLDAP server's auth and GraphQL endpoints.
+type Client struct {
+	baseURL    string
+	httpClient *http.Client
+
+	mu           sync.RWMutex
+	token        string
+	refreshToken string
+}
+
+// NewClient creates a new LLDAP Client targeting baseURL.
+func NewClient(baseURL string, opts ...Option) *Client {
+	c := &Client{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		httpClient: &http.Client{
+			Timeout: defaultClientTimeout,
+		},
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// SetToken updates the bearer token used for GraphQL requests.
+func (c *Client) SetToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = token
+}
+
+// Token returns the currently stored bearer token.
+func (c *Client) Token() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.token
+}
+
+// Login authenticates against /auth/simple/login and stores the returned tokens.
+func (c *Client) Login(ctx context.Context, username, password string) (AuthTokens, error) {
+	payload := struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{
+		Username: username,
+		Password: password,
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("marshal login payload: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/auth/simple/login", bytes.NewReader(body))
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("build login request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("login request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("read login response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AuthTokens{}, fmt.Errorf("login failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	var tokens AuthTokens
+	if err := json.Unmarshal(respBody, &tokens); err != nil {
+		return AuthTokens{}, fmt.Errorf("decode login response: %w", err)
+	}
+
+	c.mu.Lock()
+	c.token = tokens.Token
+	c.refreshToken = tokens.RefreshToken
+	c.mu.Unlock()
+
+	return tokens, nil
+}
+
+// DoGraphQL executes a GraphQL query or mutation against /api/graphql and decodes
+// the "data" field into out (if non-nil).
+func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
+	reqBody := struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables,omitempty"`
+	}{
+		Query:     query,
+		Variables: variables,
+	}
+
+	encoded, err := json.Marshal(reqBody)
+	if err != nil {
+		return fmt.Errorf("marshal graphql request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/graphql", bytes.NewReader(encoded))
+	if err != nil {
+		return fmt.Errorf("build graphql request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token := c.Token(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("graphql request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read graphql response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("graphql request failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	var envelope struct {
+		Data   json.RawMessage `json:"data"`
+		Errors GraphQLErrors   `json:"errors"`
+	}
+	if err := json.Unmarshal(respBody, &envelope); err != nil {
+		return fmt.Errorf("decode graphql envelope: %w", err)
+	}
+	if len(envelope.Errors) > 0 {
+		return envelope.Errors
+	}
+	if out != nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+		if err := json.Unmarshal(envelope.Data, out); err != nil {
+			return fmt.Errorf("decode graphql data: %w", err)
+		}
+	}
+	return nil
+}
+
+// APIVersion returns the LLDAP GraphQL API version string.
+func (c *Client) APIVersion(ctx context.Context) (string, error) {
+	var resp struct {
+		APIVersion string `json:"apiVersion"`
+	}
+	err := c.DoGraphQL(ctx, `query { apiVersion }`, nil, &resp)
+	return resp.APIVersion, err
+}
+
+// ListUsers fetches all users visible to the authenticated user.
+func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
+	const query = `query {
+		users {
+			id
+			email
+			displayName
+			firstName
+			lastName
+			creationDate
+			uuid
+			groups {
+				id
+				displayName
+			}
+		}
+	}`
+	var resp struct {
+		Users []User `json:"users"`
+	}
+	if err := c.DoGraphQL(ctx, query, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Users, nil
+}
+
+// GetUser fetches a single user by ID including attributes and group memberships.
+func (c *Client) GetUser(ctx context.Context, userID string) (*User, error) {
+	const query = `query ($userId: String!) {
+		user(userId: $userId) {
+			id
+			email
+			displayName
+			firstName
+			lastName
+			creationDate
+			uuid
+			attributes {
+				name
+				value
+			}
+			groups {
+				id
+				displayName
+			}
+		}
+	}`
+	var resp struct {
+		User *User `json:"user"`
+	}
+	if err := c.DoGraphQL(ctx, query, map[string]any{"userId": userID}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.User, nil
+}
+
+// ListGroups fetches all groups and their members.
+func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
+	const query = `query {
+		groups {
+			id
+			displayName
+			creationDate
+			uuid
+			users {
+				id
+				displayName
+				email
+			}
+		}
+	}`
+	var resp struct {
+		Groups []Group `json:"groups"`
+	}
+	if err := c.DoGraphQL(ctx, query, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Groups, nil
+}
+
+// GetGroup fetches a single group by ID.
+func (c *Client) GetGroup(ctx context.Context, groupID int) (*Group, error) {
+	const query = `query ($groupId: Int!) {
+		group(groupId: $groupId) {
+			id
+			displayName
+			creationDate
+			uuid
+			attributes {
+				name
+				value
+			}
+			users {
+				id
+				displayName
+				email
+			}
+		}
+	}`
+	var resp struct {
+		Group *Group `json:"group"`
+	}
+	if err := c.DoGraphQL(ctx, query, map[string]any{"groupId": groupID}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Group, nil
+}
+
+// GetSchema fetches the user and group attribute schema.
+func (c *Client) GetSchema(ctx context.Context) (*Schema, error) {
+	const query = `query {
+		schema {
+			userSchema {
+				attributes {
+					name
+					attributeType
+					isList
+					isVisible
+					isEditable
+					isHardcoded
+					isReadonly
+				}
+				extraLdapObjectClasses
+				ldapObjectClasses {
+					objectClass
+					isHardcoded
+				}
+			}
+			groupSchema {
+				attributes {
+					name
+					attributeType
+					isList
+					isVisible
+					isEditable
+					isHardcoded
+					isReadonly
+				}
+				extraLdapObjectClasses
+				ldapObjectClasses {
+					objectClass
+					isHardcoded
+				}
+			}
+		}
+	}`
+	var resp struct {
+		Schema *Schema `json:"schema"`
+	}
+	if err := c.DoGraphQL(ctx, query, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Schema, nil
+}
+
+// CreateUser creates a new user record.
+func (c *Client) CreateUser(ctx context.Context, input CreateUserInput) (*User, error) {
+	const mutation = `mutation ($user: CreateUserInput!) {
+		createUser(user: $user) {
+			id
+			email
+			displayName
+			firstName
+			lastName
+			creationDate
+			uuid
+		}
+	}`
+	var resp struct {
+		CreateUser *User `json:"createUser"`
+	}
+	if err := c.DoGraphQL(ctx, mutation, map[string]any{"user": input}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.CreateUser, nil
+}
+
+// DeleteUser removes a user by ID.
+func (c *Client) DeleteUser(ctx context.Context, userID string) error {
+	const mutation = `mutation ($userId: String!) {
+		deleteUser(userId: $userId) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"userId": userID}, nil)
+}
+
+// CreateGroup creates a new group with the given display name.
+func (c *Client) CreateGroup(ctx context.Context, name string) (*Group, error) {
+	const mutation = `mutation ($name: String!) {
+		createGroup(name: $name) {
+			id
+			displayName
+			creationDate
+			uuid
+		}
+	}`
+	var resp struct {
+		CreateGroup *Group `json:"createGroup"`
+	}
+	if err := c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.CreateGroup, nil
+}
+
+// DeleteGroup removes a group by numeric ID.
+func (c *Client) DeleteGroup(ctx context.Context, groupID int) error {
+	const mutation = `mutation ($groupId: Int!) {
+		deleteGroup(groupId: $groupId) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"groupId": groupID}, nil)
+}
+
+// AddUserToGroup adds userID to groupID.
+func (c *Client) AddUserToGroup(ctx context.Context, userID string, groupID int) error {
+	const mutation = `mutation ($userId: String!, $groupId: Int!) {
+		addUserToGroup(userId: $userId, groupId: $groupId) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{
+		"userId":  userID,
+		"groupId": groupID,
+	}, nil)
+}
+
+// RemoveUserFromGroup removes userID from groupID.
+func (c *Client) RemoveUserFromGroup(ctx context.Context, userID string, groupID int) error {
+	const mutation = `mutation ($userId: String!, $groupId: Int!) {
+		removeUserFromGroup(userId: $userId, groupId: $groupId) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{
+		"userId":  userID,
+		"groupId": groupID,
+	}, nil)
+}
