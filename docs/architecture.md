@@ -1,0 +1,90 @@
+# Architecture
+
+`lldap-tui` is organized around small, cohesive Go packages so business logic, API transport, session storage, theming, and terminal UI stay decoupled and easy to test.
+
+## Package Map
+
+Current starter layout (items marked *planned* land in Phase 1 PRs #2–#4):
+
+```text
+cmd/lldap-tui/            # Thin CLI entrypoint (flags, logging setup, program boot)
+internal/
+  config/                 # Persistent JSON config, defaults, env overrides
+  logging/                # (planned PR #2) charm.land/log/v2 setup (stderr CLI / file TUI sink)
+  session/                # (planned PR #3) Refresh token store (keyring + opt-in 0600 file / none)
+  lldap/                  # Pure-stdlib HTTP/GraphQL client matching LLDAP schema.graphql
+    opaque/               # (planned Phase 3) Self-contained opaque-ke 0.7 client for HTTP passwords
+  theme/                  # Semantic Palette, presets, JSON loader, Lip Gloss v2 Styles
+  tui/
+    app.go                # Root Bubble Tea v2 model & coordinator
+    keys.go               # Global KeyMap implementing bubbles/v2/help.KeyMap
+    messages.go           # (planned PR #4) Typed tea.Msg contracts across views & modals
+    components/           # (planned PR #4) confirm, filter, themepicker, toast
+    views/                # (planned PR #4) login, users, groups, schema
+```
+
+New to Bubble Tea or The Elm Architecture? Read [docs/bubbletea-and-elm.md](bubbletea-and-elm.md) first.
+
+## Auth & Session Lifecycle
+
+LLDAP issues a **1-day JWT** (`token`) and a **30-day refresh token** (`refreshToken`) on login. Rather than requiring passwords in environment variables, Phase 1 moves to an interactive session flow:
+
+```mermaid
+flowchart TD
+    Start["Start lldap-tui"] --> HasURL{"Server URL set?"}
+    HasURL -- No --> LoginView["In-TUI Login View\n(URL + Username + Masked Password\nor Demo Mode)"]
+    HasURL -- Yes --> Cached{"Saved refresh token?"}
+    Cached -- Yes --> Refresh["GET /auth/refresh"]
+    Refresh -- "200 OK" --> Connected["Main TUI (Connected)"]
+    Refresh -- "401 / Expired" --> EnvPw{"LLDAP_TUI_PASSWORD set?"}
+    Cached -- No --> EnvPw
+    EnvPw -- Yes --> SimpleLogin["POST /auth/simple/login"]
+    EnvPw -- No --> LoginView
+    LoginView --> SimpleLogin
+    SimpleLogin -- Success --> Store{"token_storage policy"}
+    Store -- keyring --> Keyring["OS Keyring (2s timeout)"]
+    Store -- file --> CacheFile["0600 session.json\n(explicit opt-in)"]
+    Store -- none --> Memory["In-memory only"]
+    Keyring --> Connected
+    CacheFile --> Connected
+    Memory --> Connected
+```
+
+### Token Storage Policy (`internal/session`)
+
+Best practices followed by modern Go CLIs (`gh`, `gcx`, XDG Base Directory spec):
+
+1. **Store only the revocable refresh token** — never passwords.
+2. **Primary store: OS Keyring (`keyring`, default)** via `zalando/go-keyring` (macOS Keychain, Linux Secret Service, Windows Credential Manager), wrapped in a **2-second timeout** so headless Linux/SSH environments without D-Bus never hang.
+3. **No silent plaintext fallback** — if no keyring is available, the app stays usable in-memory for the session and displays a hint to opt into `file` mode if desired.
+4. **Explicit `0600` file opt-in (`file`)** — stored separately from `config.json` in `os.UserCacheDir()/lldap-tui/session.json` (`0700` dir, `0600` file) so `config.json` stays safe to commit to dotfiles.
+5. **In-memory only (`none`)** — never writes tokens anywhere.
+6. **Zero CLI/log leaks** — no `--password` CLI flag, and tokens are never logged even at `debug` level.
+
+### Why OPAQUE Is Isolated in Phase 3
+
+Inspecting LLDAP's source reveals two distinct uses of OPAQUE (`opaque-ke = "0.7"`, a 2021 pre-RFC draft using Ristretto255 + TripleDH + SHA-512 + Argon2id with fixed salt `lldap_opaque_salt`):
+
+- **Login (`/auth/opaque/login/{start,finish}`):** Optional, since `/auth/simple/login` runs OPAQUE server-side and is safe over HTTPS.
+- **Setting/Changing Passwords (`/auth/opaque/register/{start,finish}`):** LLDAP has **no** GraphQL mutation and **no** `/auth/simple/...` endpoint for passwords. The only alternatives are OPAQUE registration over HTTP(S) or LDAP Password Modify (`RFC 3062`) over port `3890`/LDAPS.
+
+Keeping auth behind a clean seam in `internal/lldap` lets us ship fast, clean daily workflows now and add a container-tested `internal/lldap/opaque` package in Phase 3.
+
+## Logging (`charm.land/log/v2`)
+
+Because Bubble Tea v2 owns stdout/stderr during alt-screen mode:
+
+- **Pre-TUI CLI errors** (invalid flags, config parse errors): styled Charm `log/v2` output to `os.Stderr`.
+- **Inside the TUI**: routed to `--log-file` / `LLDAP_TUI_LOG` (defaulting to `io.Discard` so terminal rendering is never corrupted), controlled by `--log-level` (`debug`, `info`, `warn`, `error`).
+
+## Theming Pipeline
+
+```text
+Built-in Presets (presets.go) ─┐
+                               ├─► Registry (loader.go) ─► Resolve(name, isDark) ─► BuildStyles(Theme) ─► Lip Gloss v2 + Bubbles v2 Styles
+Custom *.json (themes_dir) ────┘
+```
+
+- Missing color tokens in custom JSON themes automatically inherit from the base dark or light preset via `Palette.MergeDefaults`.
+- Terminal background detection (`tea.RequestBackgroundColor` → `tea.BackgroundColorMsg`) powers `"theme": "auto"` with zero manual configuration.
+- See [docs/theming.md](theming.md) for all 16 tokens and custom theme examples.

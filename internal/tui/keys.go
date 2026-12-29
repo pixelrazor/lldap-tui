@@ -4,6 +4,7 @@ package tui
 import "charm.land/bubbles/v2/key"
 
 // KeyMap defines the keyboard bindings for the main application shell.
+// It implements [charm.land/bubbles/v2/help.KeyMap].
 type KeyMap struct {
 	Up          key.Binding
 	Down        key.Binding
@@ -19,7 +20,7 @@ type KeyMap struct {
 	Quit        key.Binding
 }
 
-// DefaultKeyMap returns the default keyboard bindings.
+// DefaultKeyMap returns the default [KeyMap] bindings.
 func DefaultKeyMap() KeyMap {
 	return KeyMap{
 		Up: key.NewBinding(

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// AuthTokens holds the JWT and refresh token returned by /auth/simple/login.
+// AuthTokens holds the JWT and refresh token returned by [Client.Login].
 type AuthTokens struct {
 	Token        string `json:"token"`
 	RefreshToken string `json:"refreshToken"`
@@ -24,7 +24,7 @@ type AttributeSchema struct {
 	IsReadonly    bool   `json:"isReadonly"`
 }
 
-// AttributeValue represents an attribute value attached to a user or group.
+// AttributeValue represents an attribute value attached to a [User] or [Group].
 type AttributeValue struct {
 	Name   string           `json:"name"`
 	Value  []string         `json:"value"`
@@ -37,14 +37,14 @@ type ObjectClassInfo struct {
 	IsHardcoded bool   `json:"isHardcoded"`
 }
 
-// AttributeList holds schema attributes and LDAP object classes.
+// AttributeList holds [AttributeSchema] definitions and LDAP object classes.
 type AttributeList struct {
 	Attributes             []AttributeSchema `json:"attributes"`
 	ExtraLdapObjectClasses []string          `json:"extraLdapObjectClasses"`
 	LdapObjectClasses      []ObjectClassInfo `json:"ldapObjectClasses"`
 }
 
-// Schema represents the full LLDAP user and group schema.
+// Schema represents the full LLDAP user and group [AttributeList] schema.
 type Schema struct {
 	UserSchema  AttributeList `json:"userSchema"`
 	GroupSchema AttributeList `json:"groupSchema"`
@@ -73,13 +73,13 @@ type Group struct {
 	Users        []User           `json:"users,omitempty"`
 }
 
-// AttributeValueInput is used when creating or updating user/group attributes.
+// AttributeValueInput is used when creating or updating [User] or [Group] attributes.
 type AttributeValueInput struct {
 	Name  string   `json:"name"`
 	Value []string `json:"value"`
 }
 
-// CreateUserInput represents the GraphQL CreateUserInput type.
+// CreateUserInput represents the GraphQL CreateUserInput type accepted by [Client.CreateUser].
 type CreateUserInput struct {
 	ID          string                `json:"id"`
 	Email       string                `json:"email,omitempty"`
@@ -107,7 +107,7 @@ type GraphQLError struct {
 	Message string `json:"message"`
 }
 
-// GraphQLErrors wraps one or more GraphQL errors as a Go error.
+// GraphQLErrors wraps one or more [GraphQLError] values as a Go error.
 type GraphQLErrors []GraphQLError
 
 func (e GraphQLErrors) Error() string {

@@ -1,47 +1,39 @@
-# lldap-tui
+<div align="center">
+  <img src="docs/assets/logo-terminal-tree.svg" alt="lldap-tui — A smooth, themeable terminal UI for LLDAP" width="840" />
+  <br /><br />
+  <a href="https://github.com/pixelrazor/lldap-tui/actions/workflows/ci.yml"><img src="https://github.com/pixelrazor/lldap-tui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
+  <img src="https://img.shields.io/badge/License-MIT-cba6f7" alt="MIT License" />
+  <br /><br />
+  <strong>Fast, keyboard-first directory management for <a href="https://github.com/lldap/lldap">LLDAP</a> — built with Bubble Tea v2 and Lip Gloss v2.</strong>
+</div>
 
-A modern, themeable terminal UI for [LLDAP](https://github.com/lldap/lldap) written in Go with [Bubble Tea v2](https://charm.land/bubbletea/v2) and related Charm libraries.
+---
 
-## Tech Stack
+## Why `lldap-tui`?
 
-- **Go 1.26+**
-- **[Bubble Tea v2](https://github.com/charmbracelet/bubbletea)** (`charm.land/bubbletea/v2`) — Elm-architecture TUI runtime with native terminal background detection and declarative `tea.View`
-- **[Lip Gloss v2](https://github.com/charmbracelet/lipgloss)** (`charm.land/lipgloss/v2`) — layout, borders, and styling driven by semantic theme palettes
-- **[Bubbles v2](https://github.com/charmbracelet/bubbles)** (`charm.land/bubbles/v2`) — reusable key bindings, help view, and upcoming lists/tables/inputs
-- **[Huh v2](https://github.com/charmbracelet/huh)** (`charm.land/huh/v2`) — ready for user/group creation and editing forms
-- **Pure-stdlib LLDAP GraphQL client** (`internal/lldap`) matching LLDAP's [`schema.graphql`](https://github.com/lldap/lldap/blob/main/schema.graphql)
-
-## Current Status (Starter Scaffold)
-
-- Root TUI shell with responsive split view (list + detail pane on wide terminals, single pane when narrow)
-- Tabs for **Users**, **Groups**, and **Schema**
-- Built-in **demo mode** when no LLDAP credentials are provided so the UI is immediately explorable
-- Pure-stdlib LLDAP HTTP/GraphQL client with unit tests (`Login`, `APIVersion`, `ListUsers`, `GetUser`, `ListGroups`, `GetGroup`, `GetSchema`, `CreateUser`, `DeleteUser`, `CreateGroup`, `DeleteGroup`, `AddUserToGroup`, `RemoveUserFromGroup`)
-- JSON config loader with environment variable overrides (`internal/config`)
-- Pluggable theming engine with 6 built-in presets, automatic light/dark selection, live theme switcher overlay, and custom JSON theme loading (`internal/theme`)
-
-## Roadmap
-
-- Interactive user & group creation/editing forms via Huh v2
-- Live filtering/fuzzy search and group membership toggling
-- Password reset & custom attribute management
-- JWT refresh token flow and keyring-backed credential storage
-- Confirmation modals, toast notifications, and command palette
+- **Clean, responsive terminal UI** — split-pane list + detail view on wide terminals, single-pane on narrow screens, native dark/light terminal background detection.
+- **Effortless theming** — 6 curated presets out of the box, live-preview theme picker (`T`), and partial custom JSON overrides.
+- **Instant demo mode** — explore the interface right away without pointing it at a live server.
+- **Pure-Go LLDAP client** — lightweight HTTP/GraphQL client matching LLDAP's [`schema.graphql`](https://github.com/lldap/lldap/blob/main/schema.graphql).
+- **Zero-stress architecture** — clean, testable Go packages working toward full parity with the LLDAP Web UI.
 
 ## Quickstart
 
-```bash
-# Resolve dependencies (requires Go 1.26+)
-go mod tidy
+Requires **Go 1.26+**.
 
-# Build and run in demo mode
+```bash
+git clone https://github.com/pixelrazor/lldap-tui.git
+cd lldap-tui
+
+# Build and launch in demo mode
 make build
 ./bin/lldap-tui
 ```
 
-### Connecting to LLDAP
+### Connect to an LLDAP Server
 
-Pass connection flags, edit `~/.config/lldap-tui/config.json`, or set environment variables:
+*(Interactive masked login + OS keyring session persistence is coming next in Phase 1 PR #3 & #4.)*
 
 ```bash
 LLDAP_TUI_PASSWORD="your-password" ./bin/lldap-tui \
@@ -50,45 +42,7 @@ LLDAP_TUI_PASSWORD="your-password" ./bin/lldap-tui \
   --theme auto
 ```
 
-Supported environment variables:
-
-| Variable | Description |
-| --- | --- |
-| `LLDAP_TUI_URL` | LLDAP base URL (e.g. `http://localhost:17170`) |
-| `LLDAP_TUI_USERNAME` | Login username |
-| `LLDAP_TUI_PASSWORD` | Login password (never persisted to disk) |
-| `LLDAP_TUI_THEME` | Theme name or `auto` |
-| `LLDAP_TUI_THEMES_DIR` | Directory containing custom `*.json` themes |
-| `BUBBLETEA_LOG` | Optional debug log file path |
-
-## Theming
-
-Built-in themes:
-
-- `catppuccin-mocha` (default dark)
-- `catppuccin-latte` (default light)
-- `tokyo-night`
-- `nord`
-- `gruvbox-dark`
-- `dracula`
-
-Press `t` to cycle themes or `T` to open the theme picker overlay with live preview (`↑`/`↓` preview, `enter` apply, `esc` revert).
-
-### Custom Themes
-
-Drop any `*.json` file into `~/.config/lldap-tui/themes/`. You only need to specify the color tokens you want to override—missing tokens inherit from the base dark or light preset:
-
-```json
-{
-  "name": "my-theme",
-  "display_name": "My Theme",
-  "appearance": "dark",
-  "palette": {
-    "accent": "#ff7a93",
-    "border_focused": "#ff7a93"
-  }
-}
-```
+Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_TUI_PASSWORD` (never persisted), `LLDAP_TUI_THEME`, `LLDAP_TUI_THEMES_DIR`, and `BUBBLETEA_LOG`.
 
 ## Keybindings
 
@@ -104,21 +58,38 @@ Drop any `*.json` file into `~/.config/lldap-tui/themes/`. You only need to spec
 | `?` | Toggle full help |
 | `q` / `ctrl+c` | Quit |
 
-## Development & Environment Setup
+## Theming
 
-Run the idempotent setup script (also wired into `.agents/environment.json` for cloud dev environments):
+Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), `tokyo-night`, `nord`, `gruvbox-dark`, and `dracula`. Drop any partial `*.json` file into `~/.config/lldap-tui/themes/` to create your own — see [docs/theming.md](docs/theming.md).
+
+## Documentation
+
+| Doc | What's inside |
+| --- | --- |
+| [Bubble Tea v2 & Elm Guide](docs/bubbletea-and-elm.md) | Friendly primer on The Elm Architecture using real code from this repo |
+| [Architecture](docs/architecture.md) | Package map, auth/session lifecycle, token storage policy, logging & theming |
+| [Theming](docs/theming.md) | All 16 palette tokens, presets, and custom JSON theme examples |
+| [Roadmap](docs/roadmap.md) | Full LLDAP Web UI parity tracker across Phases 1–4 |
+| [AGENTS.md](AGENTS.md) | Go conventions, Bubble Tea v2 idioms, security rules, and dev commands |
+
+## Roadmap Snapshot
+
+- [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logos
+- [ ] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, interactive masked Login view
+- [ ] **Phase 2:** Live `/` filtering, Users & Groups CRUD (`huh/v2` forms), membership management
+- [ ] **Phase 3:** Pure-Go `opaque-ke 0.7` password changes, email password reset, non-admin self-service
+- [ ] **Phase 4:** Custom schema/attribute CRUD, avatars, multi-server profiles, command palette
+
+See [docs/roadmap.md](docs/roadmap.md) for the full checklist.
+
+## Development
 
 ```bash
-bash scripts/setup-env.sh
+bash scripts/setup-env.sh   # Installs Go, golangci-lint v2, gopls & downloads modules
+make test-race              # Run race-enabled tests
+make lint                   # Run golangci-lint v2
+make vet                    # Run go vet
 ```
-
-The script installs Go 1.26.x (if missing), `golangci-lint` v2, and `gopls`, and runs `go mod download` when `go.sum` exists. In restricted-network environments, allow outbound HTTPS access to:
-
-- `go.dev`
-- `dl.google.com`
-- `proxy.golang.org`
-- `sum.golang.org`
-- `storage.googleapis.com`
 
 ## License
 

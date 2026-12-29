@@ -14,10 +14,10 @@ import (
 
 const defaultClientTimeout = 15 * time.Second
 
-// Option configures a Client instance.
+// Option configures a [Client] instance.
 type Option func(*Client)
 
-// WithHTTPClient sets a custom HTTP client.
+// WithHTTPClient sets a custom [http.Client] for outbound requests.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *Client) {
 		if hc != nil {
@@ -26,14 +26,14 @@ func WithHTTPClient(hc *http.Client) Option {
 	}
 }
 
-// WithToken sets the initial bearer JWT token.
+// WithToken sets the initial bearer JWT token on the [Client].
 func WithToken(token string) Option {
 	return func(c *Client) {
 		c.token = token
 	}
 }
 
-// WithTimeout configures the default HTTP client timeout.
+// WithTimeout configures the default timeout on the underlying [http.Client].
 func WithTimeout(timeout time.Duration) Option {
 	return func(c *Client) {
 		if timeout > 0 {
@@ -52,7 +52,7 @@ type Client struct {
 	refreshToken string
 }
 
-// NewClient creates a new LLDAP Client targeting baseURL.
+// NewClient creates a new [Client] targeting baseURL with the provided [Option]s.
 func NewClient(baseURL string, opts ...Option) *Client {
 	c := &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
@@ -66,11 +66,18 @@ func NewClient(baseURL string, opts ...Option) *Client {
 	return c
 }
 
-// SetToken updates the bearer token used for GraphQL requests.
+// SetToken updates the bearer token used by [Client.DoGraphQL].
 func (c *Client) SetToken(token string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.token = token
+}
+
+func (c *Client) setTokens(tokens AuthTokens) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = tokens.Token
+	c.refreshToken = tokens.RefreshToken
 }
 
 // Token returns the currently stored bearer token.
@@ -80,7 +87,7 @@ func (c *Client) Token() string {
 	return c.token
 }
 
-// Login authenticates against /auth/simple/login and stores the returned tokens.
+// Login authenticates against /auth/simple/login and stores the returned [AuthTokens].
 func (c *Client) Login(ctx context.Context, username, password string) (AuthTokens, error) {
 	payload := struct {
 		Username string `json:"username"`
@@ -121,16 +128,13 @@ func (c *Client) Login(ctx context.Context, username, password string) (AuthToke
 		return AuthTokens{}, fmt.Errorf("decode login response: %w", err)
 	}
 
-	c.mu.Lock()
-	c.token = tokens.Token
-	c.refreshToken = tokens.RefreshToken
-	c.mu.Unlock()
+	c.setTokens(tokens)
 
 	return tokens, nil
 }
 
 // DoGraphQL executes a GraphQL query or mutation against /api/graphql and decodes
-// the "data" field into out (if non-nil).
+// the "data" field into out (if non-nil). Any GraphQL errors are returned as [GraphQLErrors].
 func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
 	reqBody := struct {
 		Query     string         `json:"query"`

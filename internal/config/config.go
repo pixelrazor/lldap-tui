@@ -32,7 +32,8 @@ type Config struct {
 	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
-// DefaultConfig returns a Config populated with sensible defaults.
+// DefaultConfig returns a [Config] populated with [DefaultTheme],
+// [DefaultThemesDir], and [DefaultTimeoutSeconds].
 func DefaultConfig() Config {
 	themesDir, err := DefaultThemesDir()
 	if err != nil {
@@ -45,7 +46,8 @@ func DefaultConfig() Config {
 	}
 }
 
-// DefaultConfigPath returns the platform-appropriate path to config.json.
+// DefaultConfigPath returns the platform-appropriate path to config.json
+// under [os.UserConfigDir].
 func DefaultConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -54,7 +56,8 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(dir, appDirName, configFileName), nil
 }
 
-// DefaultThemesDir returns the platform-appropriate directory for custom theme JSON files.
+// DefaultThemesDir returns the platform-appropriate directory for custom theme
+// JSON files under [os.UserConfigDir].
 func DefaultThemesDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -63,7 +66,7 @@ func DefaultThemesDir() (string, error) {
 	return filepath.Join(dir, appDirName, themesDirName), nil
 }
 
-// Load reads configuration from path. If the file does not exist, DefaultConfig is returned.
+// Load reads a [Config] from path. If the file does not exist, [DefaultConfig] is returned.
 // Zero-valued fields are populated with defaults.
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
@@ -98,7 +101,7 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// ApplyEnv overrides configuration values from environment variables when set.
+// ApplyEnv overrides [Config] fields from environment variables when set.
 func ApplyEnv(cfg *Config) {
 	if v := os.Getenv("LLDAP_TUI_URL"); v != "" {
 		cfg.URL = v
@@ -115,7 +118,7 @@ func ApplyEnv(cfg *Config) {
 }
 
 // PasswordFromEnv returns the LLDAP password from LLDAP_TUI_PASSWORD.
-// It is intentionally kept out of Config so credentials are not written to disk.
+// It is intentionally kept out of [Config] so credentials are not written to disk.
 func PasswordFromEnv() string {
 	return os.Getenv("LLDAP_TUI_PASSWORD")
 }

@@ -5,7 +5,8 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Styles contains all Lip Gloss v2 styles derived from a Theme's semantic Palette.
+// Styles contains all [lipgloss.Style] values and [help.Styles] derived from a
+// [Theme]'s semantic [Palette].
 type Styles struct {
 	Header       lipgloss.Style
 	Title        lipgloss.Style
@@ -30,7 +31,7 @@ type Styles struct {
 	Help         help.Styles
 }
 
-// BuildStyles constructs a complete set of Lip Gloss v2 styles from t.
+// BuildStyles constructs a complete [Styles] set from t.
 func BuildStyles(t Theme) Styles {
 	p := t.Palette
 

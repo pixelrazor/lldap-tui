@@ -2,14 +2,14 @@
 // theme loading, and Lip Gloss v2 style construction for lldap-tui.
 package theme
 
-// Appearance indicates whether a theme is designed for dark or light terminals.
+// Appearance indicates whether a [Theme] is designed for dark or light terminals.
 type Appearance string
 
 const (
-	// AppearanceDark denotes a dark-background theme.
+	// AppearanceDark denotes a dark-background [Theme].
 	AppearanceDark Appearance = "dark"
 
-	// AppearanceLight denotes a light-background theme.
+	// AppearanceLight denotes a light-background [Theme].
 	AppearanceLight Appearance = "light"
 )
 
@@ -35,7 +35,8 @@ type Palette struct {
 }
 
 // MergeDefaults returns a copy of p with any empty color token filled from base.
-// This allows custom JSON theme files to override only the tokens they care about.
+// This allows custom JSON theme files loaded by [Registry.LoadDir] to override
+// only the tokens they care about.
 func (p Palette) MergeDefaults(base Palette) Palette {
 	fill := func(v, fallback string) string {
 		if v == "" {
@@ -63,7 +64,8 @@ func (p Palette) MergeDefaults(base Palette) Palette {
 	}
 }
 
-// Theme represents a named, self-contained UI theme.
+// Theme represents a named, self-contained UI theme combining [Appearance]
+// metadata with a semantic [Palette].
 type Theme struct {
 	Name        string     `json:"name"`
 	DisplayName string     `json:"display_name"`

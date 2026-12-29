@@ -42,7 +42,7 @@ func (t Tab) String() string {
 	}
 }
 
-// Options configures a new App model.
+// Options configures a new [App] model.
 type Options struct {
 	Config   config.Config
 	Registry *theme.Registry
@@ -57,7 +57,7 @@ type dataLoadedMsg struct {
 	err    error
 }
 
-// App is the root Bubble Tea v2 model for lldap-tui.
+// App is the root [tea.Model] for lldap-tui.
 type App struct {
 	opts Options
 
@@ -87,8 +87,8 @@ type App struct {
 	errMsg    string
 }
 
-// NewApp constructs the root TUI model with theme defaults and demo preview data
-// when no authenticated LLDAP client is attached.
+// NewApp constructs the root [App] model using opts. When opts.Client is nil or
+// unauthenticated, demo preview data is loaded so the UI is immediately explorable.
 func NewApp(opts Options) App {
 	if opts.Registry == nil {
 		opts.Registry = theme.NewRegistry()
@@ -126,8 +126,8 @@ func NewApp(opts Options) App {
 	return app
 }
 
-// Init requests the terminal background color for automatic light/dark theming
-// and fetches LLDAP data when a connected client is configured.
+// Init sends [tea.RequestBackgroundColor] for automatic light/dark theming
+// and fetches LLDAP data when a connected [lldap.Client] is configured.
 func (m App) Init() tea.Cmd {
 	cmds := []tea.Cmd{tea.RequestBackgroundColor}
 	if m.connected {
@@ -197,7 +197,8 @@ func (m *App) clampCursor() {
 	}
 }
 
-// Update handles terminal events, key presses, and async LLDAP responses.
+// Update handles terminal events (including [tea.BackgroundColorMsg] and
+// [tea.WindowSizeMsg]), [tea.KeyPressMsg] inputs, and async LLDAP responses.
 func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -351,7 +352,7 @@ func (m App) updateNormal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View renders the full alternate-screen Bubble Tea v2 view.
+// View renders the full alternate-screen [tea.View].
 func (m App) View() tea.View {
 	w := m.width
 	if w <= 0 {

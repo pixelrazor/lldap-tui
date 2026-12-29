@@ -10,13 +10,13 @@ import (
 	"strings"
 )
 
-// Registry manages built-in and user-loaded themes in deterministic order.
+// Registry manages built-in and user-loaded [Theme]s in deterministic order.
 type Registry struct {
 	order  []string
 	themes map[string]Theme
 }
 
-// NewRegistry returns a Registry pre-populated with all built-in themes.
+// NewRegistry returns a [Registry] pre-populated with all built-in themes.
 func NewRegistry() *Registry {
 	r := &Registry{
 		themes: make(map[string]Theme, len(builtinPresets)),
