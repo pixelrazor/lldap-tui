@@ -12,7 +12,7 @@
 
 ## Why `lldap-tui`?
 
-- **Clean, responsive terminal UI** — split-pane list + detail view on wide terminals, single-pane on narrow screens, native dark/light terminal background detection.
+- **Keyboard & mouse fluent** — fast Vim/Tab shortcuts plus `micro`-inspired mouse support (click, hover, scroll-under-cursor, and draggable split panes) planned right in Phase 1.
 - **Effortless theming** — 6 curated presets out of the box, live-preview theme picker (`T`), and partial custom JSON overrides.
 - **Instant demo mode** — explore the interface right away without pointing it at a live server.
 - **Pure-Go LLDAP client** — lightweight HTTP/GraphQL client matching LLDAP's [`schema.graphql`](https://github.com/lldap/lldap/blob/main/schema.graphql).
@@ -75,7 +75,7 @@ Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), 
 ## Roadmap Snapshot
 
 - [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logo
-- [ ] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, interactive masked Login view
+- [ ] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, `micro`-style mouse foundation, interactive masked Login view
 - [ ] **Phase 2:** Live `/` filtering, Users & Groups CRUD (`huh/v2` forms), membership management
 - [ ] **Phase 3:** Pure-Go `opaque-ke 0.7` password changes, email password reset, non-admin self-service
 - [ ] **Phase 4:** Custom schema/attribute CRUD, avatars, multi-server profiles, command palette

@@ -120,6 +120,26 @@ If you read older Bubble Tea v1 tutorials online, watch for these key v2 differe
 | Dark/light detection | `lipgloss.HasDarkBackground()` / `AdaptiveColor` | `tea.RequestBackgroundColor` + `tea.BackgroundColorMsg` |
 | Bubbles help width | `m.help.Width = w` | `m.help.SetWidth(w)` |
 
+## Mouse Support in Bubble Tea v2
+
+Bubble Tea v2 treats mouse input as typed messages alongside keyboard events—no separate ncurses callback model required:
+
+1. Opt into tracking directly on `tea.View`:
+   ```go
+   v := tea.NewView(screen)
+   v.AltScreen = true
+   v.MouseMode = tea.MouseModeAllMotion // clicks, releases, wheel, drag, and hover
+   ```
+2. Handle `tea.MouseClickMsg`, `tea.MouseReleaseMsg`, `tea.MouseWheelMsg`, and `tea.MouseMotionMsg` right inside `Update(msg)`:
+   ```go
+   case tea.MouseClickMsg:
+   	if msg.Button == tea.MouseLeft {
+   		// Look up the clicked region in our Rect hit-zone registry.
+   	}
+   case tea.MouseWheelMsg:
+   	// Scroll whichever pane sits under (msg.X, msg.Y), even without clicking first.
+   ```
+
 ## Composing Sub-Models as the App Grows
 
 As we add Login, Users CRUD, Groups CRUD, Schema management, and reusable modals, `internal/tui/app.go` stays thin by composing **sub-models**:

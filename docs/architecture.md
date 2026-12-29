@@ -19,6 +19,7 @@ internal/
     app.go                # Root Bubble Tea v2 model & coordinator
     keys.go               # Global KeyMap implementing bubbles/v2/help.KeyMap
     messages.go           # (planned PR #4) Typed tea.Msg contracts across views & modals
+    layout/               # (planned PR #4) Rect hit-zone registry for mouse click/hover/drag
     components/           # (planned PR #4) confirm, filter, themepicker, toast
     views/                # (planned PR #4) login, users, groups, schema
 ```
@@ -69,6 +70,20 @@ Inspecting LLDAP's source reveals two distinct uses of OPAQUE (`opaque-ke = "0.7
 - **Setting/Changing Passwords (`/auth/opaque/register/{start,finish}`):** LLDAP has **no** GraphQL mutation and **no** `/auth/simple/...` endpoint for passwords. The only alternatives are OPAQUE registration over HTTP(S) or LDAP Password Modify (`RFC 3062`) over port `3890`/LDAPS.
 
 Keeping auth behind a clean seam in `internal/lldap` lets us ship fast, clean daily workflows now and add a container-tested `internal/lldap/opaque` package in Phase 3.
+
+## First-Class Mouse Support (`micro`-Inspired UX)
+
+Inspired by the effortless feel of the [`micro`](https://micro-editor.github.io/) terminal editor, mouse support is built into the TUI foundation rather than bolted on later:
+
+- **Native Bubble Tea v2 mouse mode**: `View()` sets `v.MouseMode = tea.MouseModeAllMotion` by default (configurable via `"mouse": false` in `config.json` or `--no-mouse`). This delivers SGR-mode click, release, wheel, drag, and hover events across modern terminals.
+- **Hit-zone registry (`internal/tui/layout`)**: Instead of scattering fragile `if msg.Y == 3` math across handlers, rendered panes, tabs, list rows, header pills, split dividers, and modal buttons register their `Rect` bounds during layout/render.
+- **Consistent interactions across every view**:
+  - Single-click tabs, list rows, header theme pill, and modal/form buttons
+  - Double-click list rows to open or edit
+  - Scroll whichever pane the cursor is over **without clicking to focus first**
+  - Drag the split-pane border to resize list vs. detail panes
+  - Subtle hover highlights on clickable targets
+  - Click outside a modal to dismiss it cleanly; click any form input to focus it
 
 ## Logging (`charm.land/log/v2`)
 

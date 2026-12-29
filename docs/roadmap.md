@@ -21,8 +21,9 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
   - Transparent single-retry refresh on `401`
   - Client-side JWT claims decode (`user`, `lldap_admin`, `lldap_password_manager`)
   - `internal/session` store: `keyring` default (2s timeout), explicit `file` (`0600`) opt-in, `none` in-memory
-- [ ] **PR #4 — Sub-package refactor & interactive Login view**
-  - Split `internal/tui` into `components/` (`confirm`, `filter`, `themepicker`, `toast`) and `views/` (`login`, `users`, `groups`, `schema`)
+- [ ] **PR #4 — Sub-package refactor, mouse foundation & interactive Login view**
+  - Split `internal/tui` into `layout/`, `components/` (`confirm`, `filter`, `themepicker`, `toast`), and `views/` (`login`, `users`, `groups`, `schema`)
+  - First-class `micro`-inspired mouse support (`tea.MouseModeAllMotion`, `Rect` hit-testing, clickable tabs/rows/header theme pill/modal items, scroll-under-cursor, hover highlights, click-outside-to-dismiss, draggable split divider, plus `"mouse"` config toggle / `--no-mouse`)
   - Interactive Login view with masked password input (`EchoPassword`), Remember session toggle, and Demo Mode shortcut
   - Logout / Switch Server action and persisting selected theme to `config.json`
 
@@ -32,6 +33,7 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 - [ ] **Users CRUD:** create user form (`charm.land/huh/v2`), edit user details & attributes (`updateUser`), delete user with confirmation modal (`deleteUser`)
 - [ ] **Groups CRUD:** create group (`createGroup` / `createGroupWithDetails`), rename/edit group (`updateGroup`), delete group (`deleteGroup`, guarding built-in `lldap_*` groups)
 - [ ] **Membership management:** add/remove user ↔ group memberships from both User and Group views
+- All new forms, pickers, and modals inherit click-to-focus, scroll-under-cursor, and click-outside-to-dismiss support automatically
 
 ## Phase 3 — Passwords, Self-Service & OPAQUE
 
@@ -47,5 +49,5 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 - [ ] **Schema CRUD:** create & delete custom user/group attributes (`STRING`, `INTEGER`, `DATE_TIME`, `JPEG_PHOTO`, list/visible/editable flags)
 - [ ] **LDAP Object Classes:** add & remove extra user/group object classes
 - [ ] **Rich attribute editors:** multi-value list editor, RFC 3339 date input, integer validation, JPEG avatar upload from local path
-- [ ] **Power-user extras:** multi-server profiles in `config.json`, command palette (`ctrl+p` / `:`), optional mouse support, in-app debug log drawer (`~`)
+- [ ] **Power-user extras:** multi-server profiles in `config.json`, command palette (`ctrl+p` / `:`), in-app debug log drawer (`~`)
 - [ ] **Showcase:** record terminal demo GIF/MP4 via [VHS](https://github.com/charmbracelet/vhs) for `README.md`
