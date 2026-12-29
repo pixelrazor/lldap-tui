@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/logo-terminal-tree.svg" alt="lldap-tui — A smooth, themeable terminal UI for LLDAP" width="840" />
+  <img src="docs/assets/logo.svg" alt="lldap-tui — A smooth, themeable terminal UI for LLDAP" width="840" />
   <br /><br />
   <a href="https://github.com/pixelrazor/lldap-tui/actions/workflows/ci.yml"><img src="https://github.com/pixelrazor/lldap-tui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
@@ -74,7 +74,7 @@ Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), 
 
 ## Roadmap Snapshot
 
-- [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logos
+- [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logo
 - [ ] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, interactive masked Login view
 - [ ] **Phase 2:** Live `/` filtering, Users & Groups CRUD (`huh/v2` forms), membership management
 - [ ] **Phase 3:** Pure-Go `opaque-ke 0.7` password changes, email password reset, non-admin self-service

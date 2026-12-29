@@ -6,13 +6,13 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 
 ## Phase 1 — Foundations, Auth UX & Docs
 
-- [x] **PR #1 — Initial scaffold, docs suite, SVG logos & conventions**
+- [x] **PR #1 — Initial scaffold, docs suite, SVG logo & conventions**
   - Go 1.26 module with Bubble Tea v2, Lip Gloss v2, Bubbles v2
   - Pure-stdlib LLDAP GraphQL client (`internal/lldap`) with `httptest` tests
   - Config loader/saver with `LLDAP_TUI_*` env overrides (`internal/config`)
   - Theme engine with 6 presets, `auto` light/dark detection, live theme picker (`internal/theme`)
   - Demo-mode Users / Groups / Schema shell (`internal/tui`)
-  - Documentation suite (`README.md`, `AGENTS.md`, `docs/*`), SVG logo concepts, CI workflow
+  - Documentation suite (`README.md`, `AGENTS.md`, `docs/*`), SVG logo, CI workflow
 - [ ] **PR #2 — Charm `log/v2` integration**
   - `internal/logging` wrapper around `charm.land/log/v2`
   - Styled CLI error output on `os.Stderr`, `--log-file` / `--log-level` file sink for TUI mode
