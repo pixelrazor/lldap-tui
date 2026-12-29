@@ -1,0 +1,7 @@
+bin/
+dist/
+/lldap-tui
+*.out
+coverage.txt
+.env
+.DS_Store

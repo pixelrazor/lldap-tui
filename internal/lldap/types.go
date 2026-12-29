@@ -1,0 +1,122 @@
+// Package lldap provides a minimal HTTP/GraphQL client for LLDAP
+// matching https://github.com/lldap/lldap/blob/main/schema.graphql.
+package lldap
+
+import (
+	"fmt"
+	"strings"
+)
+
+// AuthTokens holds the JWT and refresh token returned by [Client.Login].
+type AuthTokens struct {
+	Token        string `json:"token"`
+	RefreshToken string `json:"refreshToken"`
+}
+
+// AttributeSchema describes a single user or group attribute definition in LLDAP.
+type AttributeSchema struct {
+	Name          string `json:"name"`
+	AttributeType string `json:"attributeType"`
+	IsList        bool   `json:"isList"`
+	IsVisible     bool   `json:"isVisible"`
+	IsEditable    bool   `json:"isEditable"`
+	IsHardcoded   bool   `json:"isHardcoded"`
+	IsReadonly    bool   `json:"isReadonly"`
+}
+
+// AttributeValue represents an attribute value attached to a [User] or [Group].
+type AttributeValue struct {
+	Name   string           `json:"name"`
+	Value  []string         `json:"value"`
+	Schema *AttributeSchema `json:"schema,omitempty"`
+}
+
+// ObjectClassInfo describes an LDAP object class registered on LLDAP.
+type ObjectClassInfo struct {
+	ObjectClass string `json:"objectClass"`
+	IsHardcoded bool   `json:"isHardcoded"`
+}
+
+// AttributeList holds [AttributeSchema] definitions and LDAP object classes.
+type AttributeList struct {
+	Attributes             []AttributeSchema `json:"attributes"`
+	ExtraLdapObjectClasses []string          `json:"extraLdapObjectClasses"`
+	LdapObjectClasses      []ObjectClassInfo `json:"ldapObjectClasses"`
+}
+
+// Schema represents the full LLDAP user and group [AttributeList] schema.
+type Schema struct {
+	UserSchema  AttributeList `json:"userSchema"`
+	GroupSchema AttributeList `json:"groupSchema"`
+}
+
+// User represents an LLDAP user record.
+type User struct {
+	ID           string           `json:"id"`
+	Email        string           `json:"email"`
+	DisplayName  string           `json:"displayName"`
+	FirstName    string           `json:"firstName"`
+	LastName     string           `json:"lastName"`
+	CreationDate string           `json:"creationDate"`
+	UUID         string           `json:"uuid"`
+	Attributes   []AttributeValue `json:"attributes,omitempty"`
+	Groups       []Group          `json:"groups,omitempty"`
+}
+
+// Group represents an LLDAP group record.
+type Group struct {
+	ID           int              `json:"id"`
+	DisplayName  string           `json:"displayName"`
+	CreationDate string           `json:"creationDate"`
+	UUID         string           `json:"uuid"`
+	Attributes   []AttributeValue `json:"attributes,omitempty"`
+	Users        []User           `json:"users,omitempty"`
+}
+
+// AttributeValueInput is used when creating or updating [User] or [Group] attributes.
+type AttributeValueInput struct {
+	Name  string   `json:"name"`
+	Value []string `json:"value"`
+}
+
+// CreateUserInput represents the GraphQL CreateUserInput type accepted by [Client.CreateUser].
+type CreateUserInput struct {
+	ID          string                `json:"id"`
+	Email       string                `json:"email,omitempty"`
+	DisplayName string                `json:"displayName,omitempty"`
+	FirstName   string                `json:"firstName,omitempty"`
+	LastName    string                `json:"lastName,omitempty"`
+	Avatar      string                `json:"avatar,omitempty"`
+	Attributes  []AttributeValueInput `json:"attributes,omitempty"`
+}
+
+// UpdateUserInput represents the GraphQL UpdateUserInput type.
+type UpdateUserInput struct {
+	ID               string                `json:"id"`
+	Email            *string               `json:"email,omitempty"`
+	DisplayName      *string               `json:"displayName,omitempty"`
+	FirstName        *string               `json:"firstName,omitempty"`
+	LastName         *string               `json:"lastName,omitempty"`
+	Avatar           *string               `json:"avatar,omitempty"`
+	RemoveAttributes []string              `json:"removeAttributes,omitempty"`
+	InsertAttributes []AttributeValueInput `json:"insertAttributes,omitempty"`
+}
+
+// GraphQLError represents a single error entry returned in a GraphQL response.
+type GraphQLError struct {
+	Message string `json:"message"`
+}
+
+// GraphQLErrors wraps one or more [GraphQLError] values as a Go error.
+type GraphQLErrors []GraphQLError
+
+func (e GraphQLErrors) Error() string {
+	if len(e) == 0 {
+		return "graphql error"
+	}
+	msgs := make([]string, len(e))
+	for i, item := range e {
+		msgs[i] = item.Message
+	}
+	return fmt.Sprintf("graphql error: %s", strings.Join(msgs, "; "))
+}
