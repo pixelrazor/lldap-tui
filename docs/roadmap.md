@@ -13,7 +13,7 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
   - Theme engine with 6 presets, `auto` light/dark detection, live theme picker (`internal/theme`)
   - Demo-mode Users / Groups / Schema shell (`internal/tui`)
   - Documentation suite (`README.md`, `AGENTS.md`, `docs/*`), SVG logo, CI workflow
-- [ ] **PR #2 — Charm `log/v2` integration**
+- [x] **PR #2 — Charm `log/v2` integration**
   - `internal/logging` wrapper around `charm.land/log/v2`
   - Styled CLI error output on `os.Stderr`, `--log-file` / `--log-level` file sink for TUI mode
 - [ ] **PR #3 — Auth lifecycle & secure session storage**

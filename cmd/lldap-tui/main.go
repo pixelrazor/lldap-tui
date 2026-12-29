@@ -5,7 +5,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
+	"github.com/pixelrazor/lldap-tui/internal/logging"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui"
 )
@@ -20,11 +20,15 @@ import (
 var version = "dev"
 
 func main() {
+	envLog := logging.FromEnv()
+
 	var (
 		flagURL      = flag.String("url", "", "LLDAP base URL (e.g. http://localhost:17170)")
 		flagUsername = flag.String("username", "", "LLDAP username for login")
 		flagTheme    = flag.String("theme", "", "Theme name or 'auto'")
 		flagConfig   = flag.String("config", "", "Path to config.json")
+		flagLogFile  = flag.String("log-file", envLog.FilePath, "Write structured TUI logs to this file (env: LLDAP_TUI_LOG)")
+		flagLogLevel = flag.String("log-level", envLog.Level, "Log level: debug, info, warn, error (env: LLDAP_TUI_LOG_LEVEL)")
 		flagVersion  = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
@@ -34,9 +38,22 @@ func main() {
 		return
 	}
 
+	cliLog := logging.NewCLI(os.Stderr)
+
+	tuiLog, closeLog, err := logging.NewTUI(logging.Options{
+		FilePath: *flagLogFile,
+		Level:    *flagLogLevel,
+	})
+	if err != nil {
+		cliLog.Error("failed to initialize logger", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = closeLog() }()
+
 	if logPath := os.Getenv("BUBBLETEA_LOG"); logPath != "" {
 		if _, err := tea.LogToFile(logPath, "lldap-tui"); err != nil {
-			log.Fatalf("open bubbletea log: %v", err)
+			cliLog.Error("failed to open bubbletea log", "path", logPath, "err", err)
+			os.Exit(1)
 		}
 	}
 
@@ -49,7 +66,8 @@ func main() {
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		cliLog.Error("failed to load config", "path", cfgPath, "err", err)
+		os.Exit(1)
 	}
 	config.ApplyEnv(&cfg)
 
@@ -65,8 +83,16 @@ func main() {
 
 	reg := theme.NewRegistry()
 	if err := reg.LoadDir(cfg.ThemesDir); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to load custom themes from %s: %v\n", cfg.ThemesDir, err)
+		cliLog.Warn("failed to load custom themes", "dir", cfg.ThemesDir, "err", err)
+		tuiLog.Warn("failed to load custom themes", "dir", cfg.ThemesDir, "err", err)
 	}
+
+	tuiLog.Info("starting lldap-tui",
+		"version", version,
+		"config", cfgPath,
+		"themes", len(reg.List()),
+		"url", cfg.URL,
+	)
 
 	var client *lldap.Client
 	if cfg.URL != "" {
@@ -77,8 +103,10 @@ func main() {
 			_, err := client.Login(ctx, cfg.Username, password)
 			cancel()
 			if err != nil {
-				log.Fatalf("lldap login failed: %v", err)
+				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "err", err)
+				os.Exit(1)
 			}
+			tuiLog.Info("authenticated via environment credentials", "url", cfg.URL, "user", cfg.Username)
 		}
 	}
 
@@ -91,6 +119,8 @@ func main() {
 
 	p := tea.NewProgram(app)
 	if _, err := p.Run(); err != nil {
-		log.Fatalf("run tui: %v", err)
+		cliLog.Error("tui exited with error", "err", err)
+		tuiLog.Error("tui exited with error", "err", err)
+		os.Exit(1)
 	}
 }
