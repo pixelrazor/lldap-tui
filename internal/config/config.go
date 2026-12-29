@@ -17,6 +17,9 @@ const (
 	// DefaultTimeoutSeconds is the default HTTP timeout for LLDAP requests.
 	DefaultTimeoutSeconds = 15
 
+	// DefaultTokenStorage selects the OS keyring for refresh token persistence.
+	DefaultTokenStorage = "keyring"
+
 	appDirName     = "lldap-tui"
 	configFileName = "config.json"
 	themesDirName  = "themes"
@@ -30,10 +33,11 @@ type Config struct {
 	Theme          string `json:"theme"`
 	ThemesDir      string `json:"themes_dir"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+	TokenStorage   string `json:"token_storage"`
 }
 
 // DefaultConfig returns a [Config] populated with [DefaultTheme],
-// [DefaultThemesDir], and [DefaultTimeoutSeconds].
+// [DefaultThemesDir], [DefaultTimeoutSeconds], and [DefaultTokenStorage].
 func DefaultConfig() Config {
 	themesDir, err := DefaultThemesDir()
 	if err != nil {
@@ -43,6 +47,7 @@ func DefaultConfig() Config {
 		Theme:          DefaultTheme,
 		ThemesDir:      themesDir,
 		TimeoutSeconds: DefaultTimeoutSeconds,
+		TokenStorage:   DefaultTokenStorage,
 	}
 }
 
@@ -98,6 +103,9 @@ func Load(path string) (Config, error) {
 	if parsed.TimeoutSeconds > 0 {
 		cfg.TimeoutSeconds = parsed.TimeoutSeconds
 	}
+	if parsed.TokenStorage != "" {
+		cfg.TokenStorage = parsed.TokenStorage
+	}
 	return cfg, nil
 }
 
@@ -114,6 +122,9 @@ func ApplyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("LLDAP_TUI_THEMES_DIR"); v != "" {
 		cfg.ThemesDir = v
+	}
+	if v := os.Getenv("LLDAP_TUI_TOKEN_STORAGE"); v != "" {
+		cfg.TokenStorage = v
 	}
 }
 

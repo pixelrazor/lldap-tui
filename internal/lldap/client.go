@@ -33,6 +33,21 @@ func WithToken(token string) Option {
 	}
 }
 
+// WithRefreshToken sets the initial refresh token used by [Client.Refresh].
+func WithRefreshToken(refreshToken string) Option {
+	return func(c *Client) {
+		c.refreshToken = refreshToken
+	}
+}
+
+// WithOnTokenRefreshed registers a callback invoked whenever [Client.Refresh]
+// obtains updated [AuthTokens].
+func WithOnTokenRefreshed(fn func(AuthTokens)) Option {
+	return func(c *Client) {
+		c.onTokenRefreshed = fn
+	}
+}
+
 // WithTimeout configures the default timeout on the underlying [http.Client].
 func WithTimeout(timeout time.Duration) Option {
 	return func(c *Client) {
@@ -43,14 +58,18 @@ func WithTimeout(timeout time.Duration) Option {
 }
 
 // Client communicates with an LLDAP server's auth and GraphQL endpoints.
+// It implements [AuthProvider].
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL          string
+	httpClient       *http.Client
+	onTokenRefreshed func(AuthTokens)
 
 	mu           sync.RWMutex
 	token        string
 	refreshToken string
 }
+
+var _ AuthProvider = (*Client)(nil)
 
 // NewClient creates a new [Client] targeting baseURL with the provided [Option]s.
 func NewClient(baseURL string, opts ...Option) *Client {
@@ -73,11 +92,20 @@ func (c *Client) SetToken(token string) {
 	c.token = token
 }
 
-func (c *Client) setTokens(tokens AuthTokens) {
+// SetTokens replaces both the bearer JWT and refresh token atomically.
+func (c *Client) SetTokens(tokens AuthTokens) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.token = tokens.Token
 	c.refreshToken = tokens.RefreshToken
+}
+
+// ClearTokens removes the stored bearer JWT and refresh token.
+func (c *Client) ClearTokens() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = ""
+	c.refreshToken = ""
 }
 
 // Token returns the currently stored bearer token.
@@ -85,6 +113,23 @@ func (c *Client) Token() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.token
+}
+
+// RefreshToken returns the currently stored refresh token.
+func (c *Client) RefreshToken() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.refreshToken
+}
+
+// Tokens returns a snapshot of the currently stored [AuthTokens].
+func (c *Client) Tokens() AuthTokens {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return AuthTokens{
+		Token:        c.token,
+		RefreshToken: c.refreshToken,
+	}
 }
 
 // Login authenticates against /auth/simple/login and stores the returned [AuthTokens].
@@ -128,14 +173,121 @@ func (c *Client) Login(ctx context.Context, username, password string) (AuthToke
 		return AuthTokens{}, fmt.Errorf("decode login response: %w", err)
 	}
 
-	c.setTokens(tokens)
-
+	c.SetTokens(tokens)
 	return tokens, nil
+}
+
+// Refresh exchanges the stored refresh token at GET /auth/refresh for a fresh JWT.
+// If the server omits refreshToken in the response, the existing refresh token is kept.
+func (c *Client) Refresh(ctx context.Context) (AuthTokens, error) {
+	rt := c.RefreshToken()
+	if rt == "" {
+		return AuthTokens{}, fmt.Errorf("refresh failed: no refresh token available")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/auth/refresh", nil)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("build refresh request: %w", err)
+	}
+	req.Header.Set("refresh-token", rt)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("refresh request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("read refresh response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AuthTokens{}, fmt.Errorf("refresh failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	var tokens AuthTokens
+	if err := json.Unmarshal(respBody, &tokens); err != nil {
+		return AuthTokens{}, fmt.Errorf("decode refresh response: %w", err)
+	}
+	if tokens.RefreshToken == "" {
+		tokens.RefreshToken = rt
+	}
+
+	c.SetTokens(tokens)
+	if c.onTokenRefreshed != nil {
+		c.onTokenRefreshed(tokens)
+	}
+	return tokens, nil
+}
+
+// Logout revokes the current refresh token at GET /auth/logout and always clears
+// stored tokens via [Client.ClearTokens].
+func (c *Client) Logout(ctx context.Context) error {
+	tokens := c.Tokens()
+	defer c.ClearTokens()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/auth/logout", nil)
+	if err != nil {
+		return fmt.Errorf("build logout request: %w", err)
+	}
+	if tokens.RefreshToken != "" {
+		req.Header.Set("refresh-token", tokens.RefreshToken)
+	}
+	if tokens.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+tokens.Token)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("logout request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("logout failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return nil
+}
+
+// GetSettings retrieves public runtime flags from GET /settings.
+func (c *Client) GetSettings(ctx context.Context) (ServerSettings, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/settings", nil)
+	if err != nil {
+		return ServerSettings{}, fmt.Errorf("build settings request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return ServerSettings{}, fmt.Errorf("settings request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ServerSettings{}, fmt.Errorf("read settings response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ServerSettings{}, fmt.Errorf("settings failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	var settings ServerSettings
+	if err := json.Unmarshal(respBody, &settings); err != nil {
+		return ServerSettings{}, fmt.Errorf("decode settings response: %w", err)
+	}
+	return settings, nil
 }
 
 // DoGraphQL executes a GraphQL query or mutation against /api/graphql and decodes
 // the "data" field into out (if non-nil). Any GraphQL errors are returned as [GraphQLErrors].
+// If the server responds with HTTP 401 and a refresh token is stored, [Client.Refresh]
+// is called once and the request is retried.
 func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
+	return c.doGraphQL(ctx, query, variables, out, true)
+}
+
+func (c *Client) doGraphQL(ctx context.Context, query string, variables map[string]any, out any, allowRefresh bool) error {
 	reqBody := struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`
@@ -167,6 +319,12 @@ func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[stri
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("read graphql response: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized && allowRefresh && c.RefreshToken() != "" {
+		if _, refreshErr := c.Refresh(ctx); refreshErr == nil {
+			return c.doGraphQL(ctx, query, variables, out, false)
+		}
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

@@ -16,7 +16,7 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 - [x] **PR #2 — Charm `log/v2` integration**
   - `internal/logging` wrapper around `charm.land/log/v2`
   - Styled CLI error output on `os.Stderr`, `--log-file` / `--log-level` file sink for TUI mode
-- [ ] **PR #3 — Auth lifecycle & secure session storage**
+- [x] **PR #3 — Auth lifecycle & secure session storage**
   - `Client.Refresh` (`GET /auth/refresh`), `Client.Logout` (`GET /auth/logout`), `Client.GetSettings` (`GET /settings`)
   - Transparent single-retry refresh on `401`
   - Client-side JWT claims decode (`user`, `lldap_admin`, `lldap_password_manager`)
