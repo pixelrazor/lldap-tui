@@ -14,6 +14,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.TimeoutSeconds != DefaultTimeoutSeconds {
 		t.Fatalf("expected timeout %d, got %d", DefaultTimeoutSeconds, cfg.TimeoutSeconds)
 	}
+	if cfg.TokenStorage != DefaultTokenStorage {
+		t.Fatalf("expected token storage %q, got %q", DefaultTokenStorage, cfg.TokenStorage)
+	}
 }
 
 func TestLoadMissingFileReturnsDefaults(t *testing.T) {
@@ -28,6 +31,9 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if cfg.TimeoutSeconds != DefaultTimeoutSeconds {
 		t.Fatalf("expected default timeout %d, got %d", DefaultTimeoutSeconds, cfg.TimeoutSeconds)
 	}
+	if cfg.TokenStorage != DefaultTokenStorage {
+		t.Fatalf("expected default token storage %q, got %q", DefaultTokenStorage, cfg.TokenStorage)
+	}
 }
 
 func TestSaveAndLoadRoundTrip(t *testing.T) {
@@ -38,6 +44,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		Theme:          "nord",
 		ThemesDir:      "/tmp/custom-themes",
 		TimeoutSeconds: 30,
+		TokenStorage:   "file",
 	}
 
 	if err := Save(path, want); err != nil {
@@ -79,6 +86,9 @@ func TestLoadFillsZeroValueDefaults(t *testing.T) {
 	if cfg.TimeoutSeconds != DefaultTimeoutSeconds {
 		t.Fatalf("expected default timeout %d, got %d", DefaultTimeoutSeconds, cfg.TimeoutSeconds)
 	}
+	if cfg.TokenStorage != DefaultTokenStorage {
+		t.Fatalf("expected default token storage %q, got %q", DefaultTokenStorage, cfg.TokenStorage)
+	}
 }
 
 func TestLoadInvalidJSON(t *testing.T) {
@@ -96,6 +106,7 @@ func TestApplyEnvAndPassword(t *testing.T) {
 	t.Setenv("LLDAP_TUI_USERNAME", "alice")
 	t.Setenv("LLDAP_TUI_THEME", "dracula")
 	t.Setenv("LLDAP_TUI_THEMES_DIR", "/opt/themes")
+	t.Setenv("LLDAP_TUI_TOKEN_STORAGE", "none")
 	t.Setenv("LLDAP_TUI_PASSWORD", "s3cr3t")
 
 	cfg := DefaultConfig()
@@ -112,6 +123,9 @@ func TestApplyEnvAndPassword(t *testing.T) {
 	}
 	if cfg.ThemesDir != "/opt/themes" {
 		t.Fatalf("unexpected ThemesDir: %q", cfg.ThemesDir)
+	}
+	if cfg.TokenStorage != "none" {
+		t.Fatalf("unexpected TokenStorage: %q", cfg.TokenStorage)
 	}
 	if pw := PasswordFromEnv(); pw != "s3cr3t" {
 		t.Fatalf("unexpected PasswordFromEnv: %q", pw)
