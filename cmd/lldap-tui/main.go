@@ -1,3 +1,4 @@
+// Command lldap-tui runs the Bubble Tea v2 terminal UI for LLDAP.
 package main
 
 import (

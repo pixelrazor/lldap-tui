@@ -47,9 +47,9 @@ install_go_126() {
   esac
   os="linux"
 
-  go_ver="$(curl -fsSL "https://go.dev/dl/?mode=json" | jq -r '[.[] | select(.version | startswith("go1.26."))][0].version // empty')"
+  go_ver="$(curl -fsSL "https://go.dev/VERSION?m=text" | head -n1 | tr -d '\r\n')"
   if [ -z "$go_ver" ]; then
-    echo "[setup] Could not determine latest go1.26.x release from go.dev."
+    echo "[setup] Could not determine latest Go release from go.dev."
     return 0
   fi
 
