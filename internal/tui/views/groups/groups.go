@@ -31,17 +31,26 @@ func BuildItems(groups []lldap.Group, query string) []directory.Item {
 		if len(members) > 0 {
 			memberStr = strings.Join(members, ", ")
 		}
+		summaryOnly := len(g.Users) == 0 && g.CreationDate == "" && g.UUID == ""
+		label := fmt.Sprintf("%s  [%d]", g.DisplayName, len(g.Users))
+		fields := []directory.Field{
+			{Key: "ID", Value: fmt.Sprintf("%d", g.ID)},
+			{Key: "Display Name", Value: g.DisplayName},
+		}
+		if summaryOnly {
+			label = g.DisplayName
+		} else {
+			fields = append(fields,
+				directory.Field{Key: "Created", Value: g.CreationDate},
+				directory.Field{Key: "UUID", Value: g.UUID},
+				directory.Field{Key: "Members", Value: memberStr},
+			)
+		}
 		items = append(items, directory.Item{
-			ID:    fmt.Sprintf("%d", g.ID),
-			Label: fmt.Sprintf("%s  [%d]", g.DisplayName, len(g.Users)),
-			Title: "Group Details",
-			Fields: []directory.Field{
-				{Key: "ID", Value: fmt.Sprintf("%d", g.ID)},
-				{Key: "Display Name", Value: g.DisplayName},
-				{Key: "Created", Value: g.CreationDate},
-				{Key: "UUID", Value: g.UUID},
-				{Key: "Members", Value: memberStr},
-			},
+			ID:     fmt.Sprintf("%d", g.ID),
+			Label:  label,
+			Title:  "Group Details",
+			Fields: fields,
 		})
 	}
 	return items

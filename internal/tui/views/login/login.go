@@ -78,6 +78,7 @@ type Model struct {
 	remember    bool
 	opaqueLogin bool
 	busy        bool
+	resetBusy   bool
 	errMsg      string
 
 	timeout       time.Duration
@@ -151,6 +152,12 @@ func (m *Model) SetStyles(styles theme.Styles) {
 func (m *Model) SetError(msg string) {
 	m.errMsg = msg
 	m.busy = false
+	m.resetBusy = false
+}
+
+// SetResetBusy toggles the busy indicator on the Reset Password button.
+func (m *Model) SetResetBusy(busy bool) {
+	m.resetBusy = busy
 }
 
 // SetStorageInfo updates the displayed session storage policy and optional hint.
@@ -217,7 +224,7 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || zones == nil || m.busy {
+		if msg.Button != tea.MouseLeft || zones == nil || m.busy || m.resetBusy {
 			return m, nil
 		}
 		id, ok := zones.Hit(msg.X, msg.Y)
@@ -243,8 +250,10 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			_ = m.setFocus(fieldSubmit)
 			return m.submit()
 		case "login.demo":
+			m.passInput.SetValue("")
 			return m, func() tea.Msg { return DemoMsg{} }
 		case "login.reset":
+			m.passInput.SetValue("")
 			url := strings.TrimSpace(m.urlInput.Value())
 			user := strings.TrimSpace(m.userInput.Value())
 			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
@@ -252,7 +261,7 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		if m.busy {
+		if m.busy || m.resetBusy {
 			return m, nil
 		}
 		switch msg.String() {
@@ -260,9 +269,19 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			return m, m.setFocus(m.focused + 1)
 		case "shift+tab", "up":
 			return m, m.setFocus(m.focused - 1)
+		case "left":
+			if m.focused == fieldDemo || m.focused == fieldReset {
+				return m, m.setFocus(m.focused - 1)
+			}
+		case "right":
+			if m.focused == fieldSubmit || m.focused == fieldDemo {
+				return m, m.setFocus(m.focused + 1)
+			}
 		case "ctrl+d":
+			m.passInput.SetValue("")
 			return m, func() tea.Msg { return DemoMsg{} }
 		case "ctrl+r":
+			m.passInput.SetValue("")
 			url := strings.TrimSpace(m.urlInput.Value())
 			user := strings.TrimSpace(m.userInput.Value())
 			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
@@ -278,8 +297,10 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		case "enter":
 			switch m.focused {
 			case fieldDemo:
+				m.passInput.SetValue("")
 				return m, func() tea.Msg { return DemoMsg{} }
 			case fieldReset:
+				m.passInput.SetValue("")
 				url := strings.TrimSpace(m.urlInput.Value())
 				user := strings.TrimSpace(m.userInput.Value())
 				return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
@@ -423,6 +444,10 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		demoStyle = m.styles.ButtonHover
 	}
 
+	resetLabel := "Reset Password"
+	if m.resetBusy {
+		resetLabel = "Checking..."
+	}
 	resetStyle := m.styles.Button
 	if m.focused == fieldReset {
 		resetStyle = m.styles.ButtonActive
@@ -432,68 +457,90 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 
 	submitBtn := submitStyle.Render(submitLabel)
 	demoBtn := demoStyle.Render("Demo Mode")
-	resetBtn := resetStyle.Render("Reset Password")
+	resetBtn := resetStyle.Render(resetLabel)
 	buttons := lipgloss.JoinHorizontal(lipgloss.Center, submitBtn, "  ", demoBtn, "  ", resetBtn)
 
-	lines := []string{
-		m.styles.ModalTitle.Render("◈ Sign in to LLDAP"),
-		labelStyle(fieldURL, "Server URL"),
-		m.urlInput.View(),
-		"",
-		labelStyle(fieldUser, "Username"),
-		m.userInput.View(),
-		"",
-		labelStyle(fieldPassword, "Password"),
-		m.passInput.View(),
-		"",
-		rememberLine,
-		opaqueLine,
+	const modalWidth = 66
+	const innerMaxW = modalWidth - 4 // padding(2 left + 2 right)
+	wrap := lipgloss.NewStyle().Width(innerMaxW)
+
+	lines := []string{m.styles.ModalTitle.Render("◈ Sign in to LLDAP")}
+	// border(1) + top padding(1) + title block height
+	relY := 2 + lipgloss.Height(lines[0])
+
+	type zoneEntry struct {
+		id string
+		y  int
+		h  int
+	}
+	var fieldZones []zoneEntry
+
+	addField := func(id string, label, input string) {
+		lbl := wrap.Render(label)
+		in := wrap.Render(input)
+		h := lipgloss.Height(lbl) + lipgloss.Height(in)
+		fieldZones = append(fieldZones, zoneEntry{id: id, y: relY, h: h})
+		lines = append(lines, lbl, in)
+		relY += h
+	}
+	addBlank := func() {
+		lines = append(lines, "")
+		relY++
+	}
+	addControl := func(id, content string) {
+		r := wrap.Render(content)
+		h := lipgloss.Height(r)
+		if id != "" {
+			fieldZones = append(fieldZones, zoneEntry{id: id, y: relY, h: h})
+		}
+		lines = append(lines, r)
+		relY += h
 	}
 
-	insecureHTTP := lldap.IsInsecureRemoteURL(m.urlInput.Value())
-	if insecureHTTP {
-		lines = append(lines, m.styles.BadgeWarn.Render("WARN")+" "+m.styles.Muted.Render("Plain http:// sends credentials unencrypted."))
+	addField("login.url", labelStyle(fieldURL, "Server URL"), m.urlInput.View())
+	addBlank()
+	addField("login.user", labelStyle(fieldUser, "Username"), m.userInput.View())
+	addBlank()
+	addField("login.pass", labelStyle(fieldPassword, "Password"), m.passInput.View())
+	addBlank()
+	addControl("login.remember", rememberLine)
+	addControl("login.opaque", opaqueLine)
+
+	if lldap.IsInsecureRemoteURL(m.urlInput.Value()) {
+		addControl("", m.styles.BadgeWarn.Render("WARN")+" "+m.styles.Muted.Render("Plain http:// sends credentials unencrypted."))
 	}
 	if m.storageHint != "" {
-		lines = append(lines, m.styles.Muted.Render(m.storageHint))
+		addControl("", m.styles.Muted.Render(m.storageHint))
 	}
 	if m.errMsg != "" {
-		lines = append(lines, "", m.styles.BadgeErr.Render("ERROR")+" "+m.styles.DetailValue.Render(m.errMsg))
+		addBlank()
+		addControl("", m.styles.BadgeErr.Render("ERROR")+" "+m.styles.DetailValue.Render(m.errMsg))
 	}
-	lines = append(lines, "", buttons, "", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • ctrl+r reset • T themes"))
+	addBlank()
+	btnY := relY
+	lines = append(lines, buttons)
+	relY += lipgloss.Height(buttons)
+	addBlank()
+	addControl("", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • ctrl+r reset • T themes"))
 
-	box := m.styles.Modal.Width(56).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	box := m.styles.Modal.Width(modalWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 	bw, bh := lipgloss.Size(box)
 	ox := max((width-bw)/2, 0)
 	oy := max((height-bh)/2, 0)
-	innerX := ox + 1 + 2
+	innerX := ox + 1 + 2 // border(1) + padding(2)
 	innerW := max(bw-6, 10)
-	// border(1) + padding(1) + title(1) + title MarginBottom(1) = 4
-	baseY := originY + oy + 4
 
 	if zones != nil {
-		zones.Register("login.url", layout.Rect{X: innerX, Y: baseY, W: innerW, H: 2})
-		zones.Register("login.user", layout.Rect{X: innerX, Y: baseY + 3, W: innerW, H: 2})
-		zones.Register("login.pass", layout.Rect{X: innerX, Y: baseY + 6, W: innerW, H: 2})
-		zones.Register("login.remember", layout.Rect{X: innerX, Y: baseY + 9, W: innerW, H: 1})
-		zones.Register("login.opaque", layout.Rect{X: innerX, Y: baseY + 10, W: innerW, H: 1})
-
-		btnY := baseY + 12
-		if insecureHTTP {
-			btnY++
-		}
-		if m.storageHint != "" {
-			btnY++
-		}
-		if m.errMsg != "" {
-			btnY += 2
+		for _, fz := range fieldZones {
+			zones.Register(fz.id, layout.Rect{X: innerX, Y: originY + oy + fz.y, W: innerW, H: fz.h})
 		}
 		sw := lipgloss.Width(submitBtn)
 		dw := lipgloss.Width(demoBtn)
 		rw := lipgloss.Width(resetBtn)
-		zones.Register("login.submit", layout.Rect{X: innerX, Y: btnY, W: sw, H: 1})
-		zones.Register("login.demo", layout.Rect{X: innerX + sw + 2, Y: btnY, W: dw, H: 1})
-		zones.Register("login.reset", layout.Rect{X: innerX + sw + 2 + dw + 2, Y: btnY, W: rw, H: 1})
+		by := originY + oy + btnY
+		zones.Register("login.submit", layout.Rect{X: innerX, Y: by, W: sw, H: 1})
+		zones.Register("login.demo", layout.Rect{X: innerX + sw + 2, Y: by, W: dw, H: 1})
+		zones.Register("login.reset", layout.Rect{X: innerX + sw + 2 + dw + 2, Y: by, W: rw, H: 1})
 	}
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
