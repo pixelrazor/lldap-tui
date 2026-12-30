@@ -19,6 +19,7 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/confirm"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/filter"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/themepicker"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/toast"
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
@@ -113,6 +114,7 @@ type App struct {
 
 	picker  themepicker.Model
 	confirm confirm.Model
+	form    form.Model
 	toast   toast.Model
 	filter  filter.Model
 
@@ -195,6 +197,7 @@ func NewApp(opts Options) App {
 		schemaView:  schema.New(styles),
 		picker:      themepicker.New(opts.Registry, styles),
 		confirm:     confirm.New(styles),
+		form:        form.New(styles),
 		toast:       toast.New(styles),
 		filter:      filter.New(styles),
 		connected:   connected,
@@ -254,6 +257,7 @@ func (m *App) applyTheme(t theme.Theme) {
 	m.schemaView.SetStyles(m.styles)
 	m.picker.SetStyles(m.styles)
 	m.confirm.SetStyles(m.styles)
+	m.form.SetStyles(m.styles)
 	m.toast.SetStyles(m.styles)
 	m.filter.SetStyles(m.styles)
 }
@@ -476,12 +480,34 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case confirm.ResultMsg:
-		if msg.ID == confirmLogoutID && msg.Confirmed {
+		switch {
+		case msg.ID == confirmLogoutID && msg.Confirmed:
 			return m, tea.Batch(toastCmd, m.logoutCmd())
+		case strings.HasPrefix(msg.ID, confirmUserDelPrefix) && msg.Confirmed:
+			return m, tea.Batch(toastCmd, m.handleUserDeleteConfirm(strings.TrimPrefix(msg.ID, confirmUserDelPrefix)))
 		}
 		return m, toastCmd
 
+	case form.SubmitMsg:
+		return m, tea.Batch(toastCmd, m.handleUserFormSubmit(msg))
+
+	case form.CancelledMsg:
+		return m, toastCmd
+
+	case mutationDoneMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+			m.statusMsg = "Action failed"
+			return m, tea.Batch(toastCmd, m.toast.Show(msg.err.Error(), toast.KindError, defaultToastWindow))
+		}
+		m.errMsg = ""
+		m.statusMsg = msg.summary
+		return m, tea.Batch(toastCmd, m.toast.Show(msg.summary, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
+
 	case directory.ActivateMsg:
+		if m.activeTab == TabUsers {
+			return m, tea.Batch(toastCmd, m.openEditUserForm(msg.Item.ID))
+		}
 		m.statusMsg = "Selected " + msg.Item.Label
 		return m, toastCmd
 
@@ -528,6 +554,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirm, cmd = m.confirm.Update(msg, m.zones)
 			return m, tea.Batch(toastCmd, cmd)
 		}
+		if m.form.IsOpen() {
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg, m.zones)
+			return m, tea.Batch(toastCmd, cmd)
+		}
 		if m.mode == modeLogin {
 			var cmd tea.Cmd
 			m.loginView, cmd = m.loginView.Update(msg, m.zones)
@@ -555,6 +586,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.confirm.IsOpen() {
 				var cmd tea.Cmd
 				m.confirm, cmd = m.confirm.Update(msg, m.zones)
+				return m, tea.Batch(toastCmd, cmd)
+			}
+			if m.form.IsOpen() {
+				var cmd tea.Cmd
+				m.form, cmd = m.form.Update(msg, m.zones)
 				return m, tea.Batch(toastCmd, cmd)
 			}
 			if id, ok := m.zones.Hit(msg.X, msg.Y); ok {
@@ -601,6 +637,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.picker, cmd = m.picker.Update(msg, m.zones)
 			return m, tea.Batch(toastCmd, cmd)
 		}
+		if m.confirm.IsOpen() || m.form.IsOpen() {
+			return m, toastCmd
+		}
 		if m.mode == modeWorkspace {
 			view := m.activeView()
 			updated, cmd := view.Update(msg, m.zones)
@@ -621,6 +660,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm.IsOpen() {
 			var cmd tea.Cmd
 			m.confirm, cmd = m.confirm.Update(msg, m.zones)
+			return m, tea.Batch(toastCmd, cmd)
+		}
+		if m.form.IsOpen() {
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg, m.zones)
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeLogin {
@@ -682,6 +726,23 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case key.Matches(msg, m.keys.TabSchema):
 		m.activeTab = TabSchema
+		return m, nil
+	case key.Matches(msg, m.keys.Create):
+		if m.activeTab == TabUsers {
+			return m, m.openCreateUserForm()
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.Edit):
+		if m.activeTab == TabUsers {
+			if item, ok := m.usersView.Selected(); ok {
+				return m, m.openEditUserForm(item.ID)
+			}
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.Delete):
+		if m.activeTab == TabUsers {
+			m.openDeleteUserConfirm()
+		}
 		return m, nil
 	case key.Matches(msg, m.keys.CycleTheme):
 		next := m.opts.Registry.Next(m.themeName)
@@ -764,6 +825,9 @@ func (m App) View() tea.View {
 		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
 	} else if m.confirm.IsOpen() {
 		modal := m.confirm.View(w, h, m.zones)
+		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
+	} else if m.form.IsOpen() {
+		modal := m.form.View(w, h, m.zones)
 		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
 	}
 
