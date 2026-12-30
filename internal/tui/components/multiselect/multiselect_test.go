@@ -86,3 +86,49 @@ func TestMultiSelectMouseScrollToggleAndDismiss(t *testing.T) {
 		t.Fatalf("expected CancelledMsg, got %T", raw)
 	}
 }
+
+func TestMultiSelectArrowKeyButtonNavigation(t *testing.T) {
+	reg := theme.NewRegistry()
+	m := New(theme.BuildStyles(reg.Resolve("auto", true)))
+	m.Open("test", "Groups", "User: alice", []Option{
+		{ID: "1", Label: "admins"},
+		{ID: "2", Label: "devs"},
+	})
+
+	// Down advances through list items, then onto Cancel.
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}, nil)
+	if m.focus != focusList || m.cursor != 1 {
+		t.Fatalf("expected focusList cursor=1, got focus=%d cursor=%d", m.focus, m.cursor)
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}, nil)
+	if m.focus != focusCancel {
+		t.Fatalf("expected down past last item to focus Cancel, got %d", m.focus)
+	}
+
+	// Right/left switch between Cancel and Apply; down from Cancel moves to Apply.
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight}, nil)
+	if m.focus != focusApply {
+		t.Fatalf("expected right from Cancel to focus Apply, got %d", m.focus)
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft}, nil)
+	if m.focus != focusCancel {
+		t.Fatalf("expected left from Apply to focus Cancel, got %d", m.focus)
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}, nil)
+	if m.focus != focusApply {
+		t.Fatalf("expected down from Cancel to focus Apply, got %d", m.focus)
+	}
+
+	// Up from Apply returns to the list.
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp}, nil)
+	if m.focus != focusList {
+		t.Fatalf("expected up from Apply to return to focusList, got %d", m.focus)
+	}
+
+	// Empty list moves straight to Cancel on down.
+	m.Open("empty", "Empty", "", nil)
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}, nil)
+	if m.focus != focusCancel {
+		t.Fatalf("expected down on empty list to focus Cancel, got %d", m.focus)
+	}
+}

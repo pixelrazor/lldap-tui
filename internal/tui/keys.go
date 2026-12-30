@@ -75,7 +75,7 @@ func DefaultKeyMap() KeyMap {
 			key.WithHelp("d", "del"),
 		),
 		Members: key.NewBinding(
-			key.WithKeys("m"),
+			key.WithKeys("m", "g"),
 			key.WithHelp("m", "members"),
 		),
 		SetPassword: key.NewBinding(
@@ -114,33 +114,68 @@ func (k KeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
 }
 
-// contextualKeyMap adapts [KeyMap.ShortHelp] to the active tab and role.
+// contextualKeyMap adapts [KeyMap.ShortHelp] and [KeyMap.FullHelp] to the active tab and role.
 type contextualKeyMap struct {
 	KeyMap
 	short []key.Binding
+	full  [][]key.Binding
 }
 
-func (c contextualKeyMap) ShortHelp() []key.Binding { return c.short }
+func (c contextualKeyMap) ShortHelp() []key.Binding  { return c.short }
+func (c contextualKeyMap) FullHelp() [][]key.Binding { return c.full }
 
-func (k KeyMap) forContext(tab Tab, admin bool) contextualKeyMap {
+func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
+	userGroups := key.NewBinding(
+		key.WithKeys("g", "m"),
+		key.WithHelp("g", "groups"),
+	)
+
+	if !admin {
+		if selfService {
+			return contextualKeyMap{
+				KeyMap: k,
+				short:  []key.Binding{k.Edit, k.SetPassword, k.Refresh, k.ThemePicker, k.Logout, k.Help, k.Quit},
+				full: [][]key.Binding{
+					{k.Edit, k.SetPassword, k.Refresh},
+					{k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+				},
+			}
+		}
+		// Password managers only have the Users view (no Groups/Schema tabs),
+		// but can browse/filter users and change passwords.
+		return contextualKeyMap{
+			KeyMap: k,
+			short:  []key.Binding{k.Edit, k.SetPassword, k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit},
+			full: [][]key.Binding{
+				{k.Up, k.Down, k.Filter},
+				{k.Edit, k.SetPassword, k.Refresh},
+				{k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+			},
+		}
+	}
+
+	membershipBinding := k.Members
 	var short []key.Binding
 	switch tab {
 	case TabUsers:
-		if admin {
-			short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
-		} else {
-			short = []key.Binding{k.Edit, k.SetPassword, k.Refresh, k.ThemePicker, k.Help, k.Quit}
-		}
+		membershipBinding = userGroups
+		short = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword, k.Filter, k.Help, k.Quit}
 	case TabGroups:
-		if admin {
-			short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
-		} else {
-			short = []key.Binding{k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit}
-		}
+		short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
 	default:
 		short = []key.Binding{k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit}
 	}
-	return contextualKeyMap{KeyMap: k, short: short}
+
+	return contextualKeyMap{
+		KeyMap: k,
+		short:  short,
+		full: [][]key.Binding{
+			{k.Up, k.Down, k.PrevTab, k.NextTab},
+			{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
+			{k.Create, k.Edit, k.Delete, membershipBinding, k.SetPassword},
+			{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+		},
+	}
 }
 
 // FullHelp returns grouped bindings for expanded help mode.

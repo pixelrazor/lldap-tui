@@ -237,3 +237,27 @@ func TestPartialMembershipFailureRefreshes(t *testing.T) {
 		t.Fatal("expected refresh=true when at least one membership change succeeded")
 	}
 }
+
+func TestUserGroupsKeyAndContextualHelp(t *testing.T) {
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		DemoMode: true,
+	})
+
+	// Admin Users tab shows "g groups" instead of "m members", and 'g' opens the modal.
+	usersHelp := app.help.View(app.keys.forContext(TabUsers, true, false))
+	if !strings.Contains(usersHelp, "groups") || strings.Contains(usersHelp, "members") {
+		t.Fatalf("expected Users tab help to mention 'groups' not 'members', got %q", usersHelp)
+	}
+	groupsHelp := app.help.View(app.keys.forContext(TabGroups, true, false))
+	if !strings.Contains(groupsHelp, "members") {
+		t.Fatalf("expected Groups tab help to mention 'members', got %q", groupsHelp)
+	}
+
+	m, _ := app.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	app = m.(App)
+	if !app.multi.IsOpen() {
+		t.Fatal("expected pressing 'g' on Users tab to open user's groups multiselect modal")
+	}
+}

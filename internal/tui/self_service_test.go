@@ -77,3 +77,48 @@ func TestSelfServiceGuardsAdminActions(t *testing.T) {
 		t.Fatal("expected bob allowed to edit self")
 	}
 }
+
+func TestNonAdminHidesGroupsAndSchemaTabs(t *testing.T) {
+	app := NewApp(Options{Config: config.DefaultConfig(), Registry: theme.NewRegistry(), DemoMode: true})
+	app.connected = true
+	app.claims = lldap.JWTClaims{User: "bob"}
+	app.activeTab = TabGroups // even if somehow set, non-admin stays on usersView
+
+	view := app.View()
+	if strings.Contains(view.Content, "2 Groups") || strings.Contains(view.Content, "3 Schema") {
+		t.Fatalf("expected Groups and Schema tabs hidden for non-admin, got:\n%s", view.Content)
+	}
+	if app.activeView() != &app.usersView {
+		t.Fatal("expected non-admin activeView to always return usersView")
+	}
+	for y := range 5 {
+		for x := range 100 {
+			if id, ok := app.zones.Hit(x, y); ok && (id == "tab.0" || id == "tab.1" || id == "tab.2") {
+				t.Fatalf("expected no tab hit-zones registered for non-admin, found %q at (%d,%d)", id, x, y)
+			}
+		}
+	}
+
+	app.activeTab = TabUsers
+	for _, msg := range []tea.KeyPressMsg{
+		{Code: '2', Text: "2"},
+		{Code: '3', Text: "3"},
+		{Code: tea.KeyTab},
+	} {
+		m, _ := app.Update(msg)
+		app = m.(App)
+		if app.activeTab != TabUsers {
+			t.Fatalf("expected non-admin tab switch %q to remain on TabUsers, got %v", msg.String(), app.activeTab)
+		}
+	}
+
+	m, _ := app.Update(DataLoadedMsg{
+		Users:      []lldap.User{{ID: "bob", Email: "bob@example.com"}},
+		Groups:     []lldap.Group{{ID: 2, DisplayName: "developers"}},
+		sessionGen: app.sessionGen,
+	})
+	app = m.(App)
+	if app.statusMsg != "Loaded profile for bob" {
+		t.Fatalf("expected profile status message, got %q", app.statusMsg)
+	}
+}
