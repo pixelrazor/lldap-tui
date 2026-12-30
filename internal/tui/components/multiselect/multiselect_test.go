@@ -57,7 +57,7 @@ func TestMultiSelectMouseScrollToggleAndDismiss(t *testing.T) {
 	var ix, iy int
 	var found bool
 	for y := 0; y < 30 && !found; y++ {
-		for x := 0; x < 100; x++ {
+		for x := range 100 {
 			if id, ok := zones.Hit(x, y); ok && id == "multiselect.item.0" {
 				ix, iy, found = x, y, true
 				break

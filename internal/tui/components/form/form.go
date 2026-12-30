@@ -3,6 +3,7 @@
 package form
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -78,13 +79,10 @@ func (m Model) IsOpen() bool {
 // Open initializes and displays the form modal for id with fields.
 // It focuses the first editable field, or the Submit button if none are editable.
 func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd {
-	if submitLabel == "" {
-		submitLabel = "Save"
-	}
 	m.open = true
 	m.id = id
 	m.title = title
-	m.submitLabel = submitLabel
+	m.submitLabel = cmp.Or(submitLabel, "Save")
 	m.errMsg = ""
 	m.hovered = ""
 	m.fields = make([]fieldState, len(fields))
@@ -288,10 +286,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			label += " (read-only)"
 			lines = append(lines, m.styles.Muted.Render(label))
 			relY++
-			val := f.spec.Value
-			if val == "" {
-				val = "—"
-			}
+			val := cmp.Or(f.spec.Value, "—")
 			lines = append(lines, m.styles.Muted.Render(val))
 			relY++
 		} else {

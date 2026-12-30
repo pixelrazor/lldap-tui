@@ -72,7 +72,7 @@ func TestFormReadOnlyPreservedAndMouseInteractions(t *testing.T) {
 	var displayX, displayY int
 	var found bool
 	for y := 0; y < 30 && !found; y++ {
-		for x := 0; x < 100; x++ {
+		for x := range 100 {
 			if id, ok := zones.Hit(x, y); ok && id == "form.field.display_name" {
 				displayX, displayY, found = x, y, true
 				break
@@ -91,7 +91,7 @@ func TestFormReadOnlyPreservedAndMouseInteractions(t *testing.T) {
 	var subX, subY int
 	found = false
 	for y := 0; y < 30 && !found; y++ {
-		for x := 0; x < 100; x++ {
+		for x := range 100 {
 			if id, ok := zones.Hit(x, y); ok && id == "form.submit" {
 				subX, subY, found = x, y, true
 				break
