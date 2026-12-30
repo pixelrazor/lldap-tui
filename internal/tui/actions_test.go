@@ -14,16 +14,16 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/directory"
 )
 
-func findZone(t *testing.T, app App, wantID string, w, h int) (int, int) {
+func findZone(t *testing.T, app App, wantID string) (int, int) {
 	t.Helper()
-	for y := range h {
-		for x := range w {
+	for y := range app.height {
+		for x := range app.width {
 			if id, ok := app.zones.Hit(x, y); ok && id == wantID {
 				return x, y
 			}
 		}
 	}
-	t.Fatalf("hit-zone %q not found within %dx%d", wantID, w, h)
+	t.Fatalf("hit-zone %q not found within %dx%d", wantID, app.width, app.height)
 	return -1, -1
 }
 
@@ -63,7 +63,7 @@ func TestClickableFooterActionsAndHoverStability(t *testing.T) {
 	baseFooterW := lipgloss.Width(baseLines[len(baseLines)-1])
 
 	// Hovering a footer action sets hoveredZone without changing footer width.
-	hx, hy := findZone(t, app, "footer.action.user.edit", w, h)
+	hx, hy := findZone(t, app, "footer.action.user.edit")
 	m, _ = app.Update(tea.MouseMotionMsg{X: hx, Y: hy})
 	app = m.(App)
 	if app.hoveredZone != "footer.action.user.edit" {
@@ -76,7 +76,7 @@ func TestClickableFooterActionsAndHoverStability(t *testing.T) {
 	}
 
 	// Clicking user.new opens the create user form.
-	nx, ny := findZone(t, app, "footer.action.user.new", w, h)
+	nx, ny := findZone(t, app, "footer.action.user.new")
 	m, _ = app.Update(tea.MouseClickMsg{X: nx, Y: ny, Button: tea.MouseLeft})
 	app = m.(App)
 	if !app.form.IsOpen() {
@@ -86,7 +86,7 @@ func TestClickableFooterActionsAndHoverStability(t *testing.T) {
 	_ = app.View()
 
 	// Clicking user.edit opens the edit user form.
-	ex, ey := findZone(t, app, "footer.action.user.edit", w, h)
+	ex, ey := findZone(t, app, "footer.action.user.edit")
 	m, _ = app.Update(tea.MouseClickMsg{X: ex, Y: ey, Button: tea.MouseLeft})
 	app = m.(App)
 	if !app.form.IsOpen() {
@@ -96,7 +96,7 @@ func TestClickableFooterActionsAndHoverStability(t *testing.T) {
 	_ = app.View()
 
 	// Clicking help.toggle toggles expanded help.
-	qx, qy := findZone(t, app, "footer.action.help.toggle", w, h)
+	qx, qy := findZone(t, app, "footer.action.help.toggle")
 	m, _ = app.Update(tea.MouseClickMsg{X: qx, Y: qy, Button: tea.MouseLeft})
 	app = m.(App)
 	if !app.help.ShowAll {
@@ -107,7 +107,7 @@ func TestClickableFooterActionsAndHoverStability(t *testing.T) {
 	// Switching to Schema tab exposes clickable schema.attr.new action.
 	app.activeTab = TabSchema
 	_ = app.View()
-	sx, sy := findZone(t, app, "footer.action.schema.attr.new", w, h)
+	sx, sy := findZone(t, app, "footer.action.schema.attr.new")
 	m, _ = app.Update(tea.MouseClickMsg{X: sx, Y: sy, Button: tea.MouseLeft})
 	app = m.(App)
 	if !app.form.IsOpen() {
@@ -123,7 +123,7 @@ func TestRightClickContextMenuWorkflowAndRetargeting(t *testing.T) {
 	_ = app.View()
 
 	// Right-click row 1 selects it and opens context menu.
-	r1x, r1y := findZone(t, app, "list.row.1", w, h)
+	r1x, r1y := findZone(t, app, "list.row.1")
 	m, cmd := app.Update(tea.MouseClickMsg{X: r1x, Y: r1y, Button: tea.MouseRight})
 	app = runCmdMsgs(t, m.(App), cmd)
 	if !app.contextMenu.IsOpen() {
@@ -140,7 +140,7 @@ func TestRightClickContextMenuWorkflowAndRetargeting(t *testing.T) {
 	}
 
 	// Right-clicking row 0 re-targets menu cleanly in one click.
-	r0x, r0y := findZone(t, app, "list.row.0", w, h)
+	r0x, r0y := findZone(t, app, "list.row.0")
 	m, cmd = app.Update(tea.MouseClickMsg{X: r0x, Y: r0y, Button: tea.MouseRight})
 	app = runCmdMsgs(t, m.(App), cmd)
 	if !app.contextMenu.IsOpen() || app.usersView.Cursor() != 0 {
@@ -149,7 +149,7 @@ func TestRightClickContextMenuWorkflowAndRetargeting(t *testing.T) {
 	_ = app.View()
 
 	// Left-clicking menu item 0 (Edit User) closes menu and opens edit form.
-	ix, iy := findZone(t, app, "contextmenu.item.0", w, h)
+	ix, iy := findZone(t, app, "contextmenu.item.0")
 	m, cmd = app.Update(tea.MouseClickMsg{X: ix, Y: iy, Button: tea.MouseLeft})
 	app = runCmdMsgs(t, m.(App), cmd)
 	if app.contextMenu.IsOpen() {
@@ -162,7 +162,7 @@ func TestRightClickContextMenuWorkflowAndRetargeting(t *testing.T) {
 	_ = app.View()
 
 	// Open menu again and verify left-clicking outside dismisses it.
-	r0x, r0y = findZone(t, app, "list.row.0", w, h)
+	r0x, r0y = findZone(t, app, "list.row.0")
 	m, cmd = app.Update(tea.MouseClickMsg{X: r0x, Y: r0y, Button: tea.MouseRight})
 	app = runCmdMsgs(t, m.(App), cmd)
 	if !app.contextMenu.IsOpen() {
