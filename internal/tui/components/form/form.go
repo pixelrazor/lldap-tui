@@ -259,6 +259,14 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			}
 			return m, cmd
 		}
+
+	default:
+		if m.focusPos < len(m.focusOrder) {
+			fieldIdx := m.focusOrder[m.focusPos]
+			var cmd tea.Cmd
+			m.fields[fieldIdx].input, cmd = m.fields[fieldIdx].input.Update(msg)
+			return m, cmd
+		}
 	}
 
 	return m, nil

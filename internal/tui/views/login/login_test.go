@@ -44,3 +44,72 @@ func TestLoginMasksPasswordAndSupportsDemoClick(t *testing.T) {
 		t.Fatalf("expected DemoMsg, got %T", cmd())
 	}
 }
+
+func TestLoginQuitControls(t *testing.T) {
+	reg := theme.NewRegistry()
+	styles := theme.BuildStyles(reg.Resolve("auto", true))
+	m := New(Options{
+		URL:           "https://ldap.example.com",
+		Username:      "admin",
+		StoragePolicy: session.PolicyNone,
+		Styles:        styles,
+	})
+
+	// Typing 'q' inside the password field must append to the password, not quit.
+	m, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"}, nil)
+	if cmd != nil {
+		if _, ok := cmd().(QuitMsg); ok {
+			t.Fatal("expected 'q' while editing password not to emit QuitMsg")
+		}
+	}
+	if m.passInput.Value() != "q" {
+		t.Fatalf("expected password value %q, got %q", "q", m.passInput.Value())
+	}
+
+	// 'esc' quits even from a text input field.
+	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}, nil)
+	if cmd == nil {
+		t.Fatal("expected QuitMsg cmd on esc")
+	}
+	raw := cmd()
+	if _, ok := raw.(QuitMsg); !ok {
+		t.Fatalf("expected QuitMsg on esc, got %T", raw)
+	}
+
+	// 'q' quits when focused on a checkbox/button.
+	m.setFocus(fieldRemember)
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"}, nil)
+	if cmd == nil {
+		t.Fatal("expected QuitMsg cmd on 'q' outside text fields")
+	}
+	raw = cmd()
+	if _, ok := raw.(QuitMsg); !ok {
+		t.Fatalf("expected QuitMsg on 'q' outside text fields, got %T", raw)
+	}
+
+	// Clicking the Quit button emits QuitMsg even while busy.
+	m.busy = true
+	zones := layout.NewRegistry()
+	_ = m.View(100, 32, 0, zones)
+	var qx, qy int
+	var found bool
+	for y := 0; y < 32 && !found; y++ {
+		for x := range 100 {
+			if id, ok := zones.Hit(x, y); ok && id == "login.quit" {
+				qx, qy, found = x, y, true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected login.quit hit-zone to be registered")
+	}
+	_, cmd = m.Update(tea.MouseClickMsg{X: qx, Y: qy, Button: tea.MouseLeft}, zones)
+	if cmd == nil {
+		t.Fatal("expected QuitMsg cmd when clicking login.quit")
+	}
+	raw = cmd()
+	if _, ok := raw.(QuitMsg); !ok {
+		t.Fatalf("expected QuitMsg on login.quit click, got %T", raw)
+	}
+}

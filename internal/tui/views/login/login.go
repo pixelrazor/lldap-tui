@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"charm.land/log/v2"
 
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/session"
@@ -27,6 +28,7 @@ const (
 	fieldSubmit
 	fieldDemo
 	fieldReset
+	fieldQuit
 	fieldCount
 )
 
@@ -41,6 +43,9 @@ type SuccessMsg struct {
 
 // DemoMsg is emitted when the user chooses to explore in demo mode.
 type DemoMsg struct{}
+
+// QuitMsg is emitted when the user exits from the login screen.
+type QuitMsg struct{}
 
 // ResetRequestedMsg is emitted when the user clicks Reset Password on the login screen.
 type ResetRequestedMsg struct {
@@ -65,6 +70,7 @@ type Options struct {
 	StoragePolicy session.Policy
 	StorageHint   string
 	Styles        theme.Styles
+	Logger        *log.Logger
 }
 
 // Model holds state for the interactive login view.
@@ -85,6 +91,7 @@ type Model struct {
 	storagePolicy session.Policy
 	storageHint   string
 	styles        theme.Styles
+	logger        *log.Logger
 }
 
 // New constructs a login [Model] pre-filled from opts.
@@ -127,6 +134,7 @@ func New(opts Options) Model {
 		storagePolicy: opts.StoragePolicy,
 		storageHint:   opts.StorageHint,
 		styles:        opts.Styles,
+		logger:        opts.Logger,
 	}
 
 	switch {
@@ -169,6 +177,11 @@ func (m *Model) SetStorageInfo(policy session.Policy, hint string) {
 	}
 }
 
+// EditingText reports whether focus is currently inside a text input field.
+func (m Model) EditingText() bool {
+	return m.focused == fieldURL || m.focused == fieldUser || m.focused == fieldPassword
+}
+
 // ClearPassword wipes the password field.
 func (m *Model) ClearPassword() {
 	m.passInput.SetValue("")
@@ -192,14 +205,33 @@ func (m *Model) setFocus(idx int) tea.Cmd {
 	}
 }
 
+func (m *Model) forwardToFocusedInput(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	switch m.focused {
+	case fieldURL:
+		m.urlInput, cmd = m.urlInput.Update(msg)
+	case fieldUser:
+		m.userInput, cmd = m.userInput.Update(msg)
+	case fieldPassword:
+		m.passInput, cmd = m.passInput.Update(msg)
+	}
+	return cmd
+}
+
 // Update handles keyboard, mouse, and login completion events.
 func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loginResultMsg:
 		m.busy = false
 		if msg.err != nil {
+			if m.logger != nil {
+				m.logger.Warn("login failed", "url", msg.url, "user", msg.username, "err", msg.err)
+			}
 			m.errMsg = msg.err.Error()
 			return m, nil
+		}
+		if m.logger != nil {
+			m.logger.Info("login succeeded", "url", msg.url, "user", msg.username)
 		}
 		m.errMsg = ""
 		m.passInput.SetValue("")
@@ -224,11 +256,18 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || zones == nil || m.busy || m.resetBusy {
+		if msg.Button != tea.MouseLeft || zones == nil {
 			return m, nil
 		}
 		id, ok := zones.Hit(msg.X, msg.Y)
 		if !ok {
+			return m, nil
+		}
+		if id == "login.quit" {
+			m.passInput.SetValue("")
+			return m, func() tea.Msg { return QuitMsg{} }
+		}
+		if m.busy || m.resetBusy {
 			return m, nil
 		}
 		switch id {
@@ -261,20 +300,29 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		if msg.String() == "esc" {
+			m.passInput.SetValue("")
+			return m, func() tea.Msg { return QuitMsg{} }
+		}
 		if m.busy || m.resetBusy {
 			return m, nil
 		}
 		switch msg.String() {
+		case "q":
+			if !m.EditingText() {
+				m.passInput.SetValue("")
+				return m, func() tea.Msg { return QuitMsg{} }
+			}
 		case "tab", "down":
 			return m, m.setFocus(m.focused + 1)
 		case "shift+tab", "up":
 			return m, m.setFocus(m.focused - 1)
 		case "left":
-			if m.focused == fieldDemo || m.focused == fieldReset {
+			if m.focused == fieldDemo || m.focused == fieldReset || m.focused == fieldQuit {
 				return m, m.setFocus(m.focused - 1)
 			}
 		case "right":
-			if m.focused == fieldSubmit || m.focused == fieldDemo {
+			if m.focused == fieldSubmit || m.focused == fieldDemo || m.focused == fieldReset {
 				return m, m.setFocus(m.focused + 1)
 			}
 		case "ctrl+d":
@@ -304,6 +352,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 				url := strings.TrimSpace(m.urlInput.Value())
 				user := strings.TrimSpace(m.userInput.Value())
 				return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
+			case fieldQuit:
+				m.passInput.SetValue("")
+				return m, func() tea.Msg { return QuitMsg{} }
 			case fieldRemember:
 				m.remember = !m.remember
 				return m, nil
@@ -319,19 +370,11 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			}
 		}
 
-		var cmd tea.Cmd
-		switch m.focused {
-		case fieldURL:
-			m.urlInput, cmd = m.urlInput.Update(msg)
-		case fieldUser:
-			m.userInput, cmd = m.userInput.Update(msg)
-		case fieldPassword:
-			m.passInput, cmd = m.passInput.Update(msg)
-		}
-		return m, cmd
-	}
+		return m, m.forwardToFocusedInput(msg)
 
-	return m, nil
+	default:
+		return m, m.forwardToFocusedInput(msg)
+	}
 }
 
 func (m Model) submit() (Model, tea.Cmd) {
@@ -362,8 +405,12 @@ func (m Model) submit() (Model, tea.Cmd) {
 	remember := m.remember && m.storagePolicy != session.PolicyNone
 	useOpaque := m.opaqueLogin
 	timeout := m.timeout
+	logger := m.logger
 
 	return m, func() tea.Msg {
+		if logger != nil {
+			logger.Debug("submitting login", "url", normalizedURL, "user", username, "opaque", useOpaque)
+		}
 		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -455,12 +502,20 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		resetStyle = m.styles.ButtonHover
 	}
 
+	quitStyle := m.styles.Button
+	if m.focused == fieldQuit {
+		quitStyle = m.styles.ButtonActive
+	} else if m.hovered == "login.quit" {
+		quitStyle = m.styles.ButtonHover
+	}
+
 	submitBtn := submitStyle.Render(submitLabel)
 	demoBtn := demoStyle.Render("Demo Mode")
 	resetBtn := resetStyle.Render(resetLabel)
-	buttons := lipgloss.JoinHorizontal(lipgloss.Center, submitBtn, "  ", demoBtn, "  ", resetBtn)
+	quitBtn := quitStyle.Render("Quit")
+	buttons := lipgloss.JoinHorizontal(lipgloss.Center, submitBtn, "  ", demoBtn, "  ", resetBtn, "  ", quitBtn)
 
-	const modalWidth = 66
+	const modalWidth = 68
 	const innerMaxW = modalWidth - 4 // padding(2 left + 2 right)
 	wrap := lipgloss.NewStyle().Width(innerMaxW)
 
@@ -521,7 +576,7 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	lines = append(lines, buttons)
 	relY += lipgloss.Height(buttons)
 	addBlank()
-	addControl("", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • ctrl+r reset • T themes"))
+	addControl("", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • ctrl+r reset • esc/q quit • T themes"))
 
 	box := m.styles.Modal.Width(modalWidth).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 	bw, bh := lipgloss.Size(box)
@@ -537,10 +592,12 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		sw := lipgloss.Width(submitBtn)
 		dw := lipgloss.Width(demoBtn)
 		rw := lipgloss.Width(resetBtn)
+		qw := lipgloss.Width(quitBtn)
 		by := originY + oy + btnY
 		zones.Register("login.submit", layout.Rect{X: innerX, Y: by, W: sw, H: 1})
 		zones.Register("login.demo", layout.Rect{X: innerX + sw + 2, Y: by, W: dw, H: 1})
 		zones.Register("login.reset", layout.Rect{X: innerX + sw + 2 + dw + 2, Y: by, W: rw, H: 1})
+		zones.Register("login.quit", layout.Rect{X: innerX + sw + 2 + dw + 2 + rw + 2, Y: by, W: qw, H: 1})
 	}
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
