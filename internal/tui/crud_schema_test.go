@@ -16,7 +16,7 @@ func TestSchemaAttributeCRUDAndGuards(t *testing.T) {
 	app.activeTab = TabSchema
 
 	// Create custom user attribute (INTEGER, list, visible).
-	m, _ := app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID: formSchemaAttrCreateID,
 		Values: map[string]string{
 			"scope":       "user",
@@ -27,7 +27,7 @@ func TestSchemaAttributeCRUDAndGuards(t *testing.T) {
 			"is_editable": "false",
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	attr, ok := app.findSchemaAttr("user", "employee-id")
 	if !ok || attr.AttributeType != lldap.AttributeTypeInteger || !attr.IsList || !attr.IsVisible || attr.IsEditable {
 		t.Fatalf("expected created employee-id attribute, got ok=%v attr=%+v", ok, attr)
@@ -35,7 +35,7 @@ func TestSchemaAttributeCRUDAndGuards(t *testing.T) {
 
 	// Duplicate attribute is rejected cleanly.
 	before := len(app.rawSchema.UserSchema.Attributes)
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd = app.Update(form.SubmitMsg{
 		ID: formSchemaAttrCreateID,
 		Values: map[string]string{
 			"scope": "user",
@@ -43,7 +43,7 @@ func TestSchemaAttributeCRUDAndGuards(t *testing.T) {
 			"type":  lldap.AttributeTypeString,
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	if len(app.rawSchema.UserSchema.Attributes) != before {
 		t.Fatalf("expected duplicate attribute rejected, count %d != %d", len(app.rawSchema.UserSchema.Attributes), before)
 	}
@@ -60,11 +60,11 @@ func TestSchemaAttributeCRUDAndGuards(t *testing.T) {
 	}
 
 	// Delete custom attribute via confirm flow.
-	m, _ = app.Update(confirm.ResultMsg{
+	m, cmd = app.Update(confirm.ResultMsg{
 		ID:        confirmSchemaAttrDelPrefix + "user:employee-id",
 		Confirmed: true,
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	if _, exists := app.findSchemaAttr("user", "employee-id"); exists {
 		t.Fatal("expected employee-id attribute to be deleted")
 	}
@@ -83,14 +83,14 @@ func TestSchemaObjectClassCRUDAndGuards(t *testing.T) {
 	app.form.Close()
 
 	// Add custom group object class.
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID: formSchemaClassCreateID,
 		Values: map[string]string{
 			"scope": "group",
 			"name":  "posixGroup",
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	oc, ok := app.findSchemaObjectClass("group", "posixGroup")
 	if !ok || oc.IsHardcoded {
 		t.Fatalf("expected custom posixGroup object class, got ok=%v oc=%+v", ok, oc)
@@ -115,11 +115,11 @@ func TestSchemaObjectClassCRUDAndGuards(t *testing.T) {
 	}
 
 	// Remove custom object class via confirm flow.
-	m, _ = app.Update(confirm.ResultMsg{
+	m, cmd = app.Update(confirm.ResultMsg{
 		ID:        confirmSchemaClassDelPrefix + "group:posixGroup",
 		Confirmed: true,
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	if _, exists := app.findSchemaObjectClass("group", "posixGroup"); exists {
 		t.Fatal("expected posixGroup object class to be removed")
 	}

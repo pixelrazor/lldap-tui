@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -141,30 +140,9 @@ func (m *App) openGroupMembersModal() tea.Cmd {
 func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 	if msg.ID == formGroupCreateID {
 		name := msg.Values["display_name"]
-		if m.isDemo() {
-			nextID := 1
-			for _, g := range m.rawGroups {
-				if g.ID >= nextID {
-					nextID = g.ID + 1
-				}
-			}
-			m.rawGroups = append(m.rawGroups, lldap.Group{
-				ID:           nextID,
-				DisplayName:  name,
-				CreationDate: time.Now().UTC().Format(time.RFC3339),
-			})
-			m.refreshViewItems()
-			return m.notifyInfo("Created group " + name)
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			_, err := client.CreateGroup(ctx, name)
-			return mutationDoneMsg{summary: "Created group " + name, err: err, refresh: err == nil, sessionGen: gen}
-		}
+		return m.runMutation("Created group "+name, func(ctx context.Context, b DirectoryBackend) error {
+			return b.CreateGroup(ctx, name)
+		})
 	}
 
 	rawID, ok := strings.CutPrefix(msg.ID, formGroupEditPrefix)
@@ -182,56 +160,19 @@ func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 	if lldap.IsProtectedGroup(name) {
 		return m.toast.Show("Group name cannot use the reserved lldap_ prefix", toast.KindWarn, defaultToastWindow)
 	}
-	if m.isDemo() {
-		for i := range m.rawGroups {
-			if m.rawGroups[i].ID == groupID {
-				m.rawGroups[i].DisplayName = name
-				break
-			}
-		}
-		for ui := range m.rawUsers {
-			for gi := range m.rawUsers[ui].Groups {
-				if m.rawUsers[ui].Groups[gi].ID == groupID {
-					m.rawUsers[ui].Groups[gi].DisplayName = name
-				}
-			}
-		}
-		m.refreshViewItems()
-		return m.notifyInfo("Renamed group to " + name)
-	}
-	client := m.opts.Client
-	timeout := m.requestTimeout()
-	gen := m.sessionGen
 	input := lldap.UpdateGroupInput{ID: groupID, DisplayName: &name}
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		err := client.UpdateGroup(ctx, input)
-		return mutationDoneMsg{summary: "Renamed group to " + name, err: err, refresh: err == nil, sessionGen: gen}
-	}
+	return m.runMutation("Renamed group to "+name, func(ctx context.Context, b DirectoryBackend) error {
+		return b.UpdateGroup(ctx, input)
+	})
 }
 
 func (m *App) handleGroupDeleteConfirm(groupID int) tea.Cmd {
 	if g, ok := m.findGroup(groupID); ok && lldap.IsProtectedGroup(g.DisplayName) {
 		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be deleted", toast.KindWarn, defaultToastWindow)
 	}
-	if m.isDemo() {
-		m.rawGroups = slices.DeleteFunc(m.rawGroups, func(g lldap.Group) bool { return g.ID == groupID })
-		for ui := range m.rawUsers {
-			m.rawUsers[ui].Groups = slices.DeleteFunc(m.rawUsers[ui].Groups, func(g lldap.Group) bool { return g.ID == groupID })
-		}
-		m.refreshViewItems()
-		return m.notifyInfo(fmt.Sprintf("Deleted group %d", groupID))
-	}
-	client := m.opts.Client
-	timeout := m.requestTimeout()
-	gen := m.sessionGen
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		err := client.DeleteGroup(ctx, groupID)
-		return mutationDoneMsg{summary: fmt.Sprintf("Deleted group %d", groupID), err: err, refresh: err == nil, sessionGen: gen}
-	}
+	return m.runMutation(fmt.Sprintf("Deleted group %d", groupID), func(ctx context.Context, b DirectoryBackend) error {
+		return b.DeleteGroup(ctx, groupID)
+	})
 }
 
 type membershipChange struct {
@@ -241,24 +182,13 @@ type membershipChange struct {
 }
 
 func (m *App) applyMembershipChanges(label string, changes []membershipChange, parseErrs []error) tea.Cmd {
-	if m.isDemo() {
-		var added, removed int
-		for _, ch := range changes {
-			m.setMembershipDemo(ch.userID, ch.groupID, ch.add)
-			if ch.add {
-				added++
-			} else {
-				removed++
-			}
-		}
-		m.refreshViewItems()
-		return m.notifyInfo(fmt.Sprintf("Updated %s (+%d / -%d)", label, added, removed))
-	}
-
-	client := m.opts.Client
+	backend := m.backend
 	timeout := m.requestTimeout()
 	gen := m.sessionGen
 	return func() tea.Msg {
+		if backend == nil {
+			return mutationDoneMsg{summary: "Updated " + label, err: errors.New("not signed in"), sessionGen: gen}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var appliedAdd, appliedRem int
@@ -266,9 +196,9 @@ func (m *App) applyMembershipChanges(label string, changes []membershipChange, p
 		for _, ch := range changes {
 			var err error
 			if ch.add {
-				err = client.AddUserToGroup(ctx, ch.userID, ch.groupID)
+				err = backend.AddUserToGroup(ctx, ch.userID, ch.groupID)
 			} else {
-				err = client.RemoveUserFromGroup(ctx, ch.userID, ch.groupID)
+				err = backend.RemoveUserFromGroup(ctx, ch.userID, ch.groupID)
 			}
 			if err != nil {
 				op := "remove"
@@ -336,32 +266,4 @@ func (m *App) handleMembershipSubmit(msg multiselect.SubmitMsg) tea.Cmd {
 	}
 
 	return nil
-}
-
-func (m *App) setMembershipDemo(userID string, groupID int, add bool) {
-	uIdx := slices.IndexFunc(m.rawUsers, func(u lldap.User) bool { return u.ID == userID })
-	gIdx := slices.IndexFunc(m.rawGroups, func(g lldap.Group) bool { return g.ID == groupID })
-	if uIdx < 0 || gIdx < 0 {
-		return
-	}
-
-	if add {
-		if !slices.ContainsFunc(m.rawUsers[uIdx].Groups, func(g lldap.Group) bool { return g.ID == groupID }) {
-			m.rawUsers[uIdx].Groups = append(m.rawUsers[uIdx].Groups, lldap.Group{
-				ID:          m.rawGroups[gIdx].ID,
-				DisplayName: m.rawGroups[gIdx].DisplayName,
-			})
-		}
-		if !slices.ContainsFunc(m.rawGroups[gIdx].Users, func(u lldap.User) bool { return u.ID == userID }) {
-			m.rawGroups[gIdx].Users = append(m.rawGroups[gIdx].Users, lldap.User{
-				ID:          m.rawUsers[uIdx].ID,
-				DisplayName: m.rawUsers[uIdx].DisplayName,
-				Email:       m.rawUsers[uIdx].Email,
-			})
-		}
-		return
-	}
-
-	m.rawUsers[uIdx].Groups = slices.DeleteFunc(m.rawUsers[uIdx].Groups, func(g lldap.Group) bool { return g.ID == groupID })
-	m.rawGroups[gIdx].Users = slices.DeleteFunc(m.rawGroups[gIdx].Users, func(u lldap.User) bool { return u.ID == userID })
 }

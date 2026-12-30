@@ -153,6 +153,7 @@ type App struct {
 	rawUsers  []lldap.User
 	rawGroups []lldap.Group
 	rawSchema *lldap.Schema
+	backend   DirectoryBackend
 
 	connected           bool
 	pendingAuth         bool
@@ -249,6 +250,7 @@ func NewApp(opts Options) App {
 
 	switch {
 	case connected:
+		app.backend = NewLiveBackend(opts.Client)
 		app.statusMsg = "Connecting to " + opts.Config.URL + "..."
 	case opts.DemoMode:
 		app.enterDemoMode()
@@ -284,7 +286,10 @@ func (m *App) enterDemoMode() {
 	m.connected = false
 	m.pendingAuth = false
 	m.claims = lldap.JWTClaims{}
-	m.rawUsers, m.rawGroups, m.rawSchema = demoData()
+	demo := NewDemoBackend()
+	m.backend = demo
+	snap, _ := demo.Fetch(context.Background(), false, "")
+	m.rawUsers, m.rawGroups, m.rawSchema = snap.Users, snap.Groups, snap.Schema
 	m.refreshViewItems()
 	m.statusMsg = "Demo mode — press L or click DEMO MODE to sign in"
 }
@@ -377,8 +382,22 @@ func (m *App) activeView() *directory.Model {
 	}
 }
 
-func (m App) isDemo() bool {
-	return !m.connected || m.opts.Client == nil
+func (m App) runMutation(summary string, fn func(context.Context, DirectoryBackend) error) tea.Cmd {
+	return m.runMutationWithTimeout(m.requestTimeout(), summary, true, fn)
+}
+
+func (m App) runMutationWithTimeout(timeout time.Duration, summary string, refresh bool, fn func(context.Context, DirectoryBackend) error) tea.Cmd {
+	backend := m.backend
+	gen := m.sessionGen
+	return func() tea.Msg {
+		if backend == nil {
+			return mutationDoneMsg{summary: summary, err: errors.New("not signed in"), sessionGen: gen}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		err := fn(ctx, backend)
+		return mutationDoneMsg{summary: summary, err: err, refresh: refresh && err == nil, sessionGen: gen}
+	}
 }
 
 func (m *App) notifyInfo(msg string) tea.Cmd {
@@ -571,53 +590,26 @@ func (m App) tryCachedRefreshCmd() tea.Cmd {
 }
 
 func (m App) fetchDataCmd() tea.Cmd {
-	client := m.opts.Client
+	backend := m.backend
 	timeout := m.requestTimeout()
 	selfService := m.isSelfService()
 	selfID := m.effectiveUserID()
 	gen := m.sessionGen
 	return func() tea.Msg {
-		if client == nil {
+		if backend == nil {
 			return DataLoadedMsg{Err: errors.New("not signed in"), sessionGen: gen}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		if selfService {
-			if selfID == "" {
-				return DataLoadedMsg{Err: errors.New("unable to determine signed-in user"), sessionGen: gen}
-			}
-			u, err := client.GetUser(ctx, selfID)
-			if err != nil {
-				return DataLoadedMsg{Err: err, sessionGen: gen}
-			}
-			// Non-fatal: older servers or restricted proxies may omit schema for regular users.
-			s, _ := client.GetSchema(ctx)
-			var users []lldap.User
-			if u != nil {
-				users = []lldap.User{*u}
-			}
-			return DataLoadedMsg{
-				Users:      users,
-				Groups:     selfServiceGroups(u),
-				Schema:     s,
-				sessionGen: gen,
-			}
+		snap, err := backend.Fetch(ctx, selfService, selfID)
+		return DataLoadedMsg{
+			Users:      snap.Users,
+			Groups:     snap.Groups,
+			Schema:     snap.Schema,
+			Err:        err,
+			sessionGen: gen,
 		}
-
-		u, err := client.ListUsers(ctx)
-		if err != nil {
-			return DataLoadedMsg{Err: err, sessionGen: gen}
-		}
-		g, err := client.ListGroups(ctx)
-		if err != nil {
-			return DataLoadedMsg{Err: err, sessionGen: gen}
-		}
-		s, err := client.GetSchema(ctx)
-		if err != nil {
-			return DataLoadedMsg{Err: err, sessionGen: gen}
-		}
-		return DataLoadedMsg{Users: u, Groups: g, Schema: s, sessionGen: gen}
 	}
 }
 
@@ -723,6 +715,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.sessionGen++
 		m.opts.Client = msg.client
+		m.backend = NewLiveBackend(msg.client)
 		m.currentURL = m.opts.Config.URL
 		m.connected = true
 		m.mode = modeWorkspace
@@ -747,6 +740,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pendingAuth = false
 		prevURL, prevUser := m.opts.Config.URL, m.opts.Config.Username
 		m.opts.Client = msg.Client
+		m.backend = NewLiveBackend(msg.Client)
 		m.currentURL = msg.URL
 		m.currentUser = msg.Username
 		m.connected = true
@@ -874,6 +868,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case logoutDoneMsg:
 		m.sessionGen++
 		m.opts.Client = nil
+		m.backend = nil
 		m.connected = false
 		m.pendingAuth = false
 		m.claims = lldap.JWTClaims{}
@@ -1004,7 +999,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errMsg = ""
 			cmds = append(cmds, m.notifyInfo(msg.summary))
 		}
-		if msg.refresh && !m.isDemo() {
+		if msg.refresh && m.backend != nil {
 			cmds = append(cmds, m.fetchDataCmd())
 		}
 		return m, tea.Batch(cmds...)

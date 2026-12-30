@@ -113,25 +113,14 @@ func (m *App) handlePasswordFormSubmit(msg form.SubmitMsg) tea.Cmd {
 	newPW := msg.Values["new_password"]
 	oldPW := msg.Values["old_password"]
 
-	if m.isDemo() {
-		return m.notifyInfo("Password updated for " + userID + " (demo)")
-	}
-
-	client := m.opts.Client
 	timeout := m.requestTimeout()
 	if oldPW != "" {
 		timeout *= 2 // ChangeOwnPassword runs two Argon2id handshakes plus logout.
 	}
-	gen := m.sessionGen
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		var err error
+	return m.runMutationWithTimeout(timeout, "Password updated for "+userID, false, func(ctx context.Context, b DirectoryBackend) error {
 		if oldPW != "" {
-			err = client.ChangeOwnPassword(ctx, userID, oldPW, newPW)
-		} else {
-			err = client.SetPassword(ctx, userID, newPW)
+			return b.ChangeOwnPassword(ctx, userID, oldPW, newPW)
 		}
-		return mutationDoneMsg{summary: "Password updated for " + userID, err: err, sessionGen: gen}
-	}
+		return b.SetPassword(ctx, userID, newPW)
+	})
 }

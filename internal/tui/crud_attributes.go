@@ -355,37 +355,15 @@ func (m *App) handleAttributesFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			return m.toast.Show("No attribute changes to save", toast.KindInfo, defaultToastWindow)
 		}
 
-		if m.isDemo() {
-			for i := range m.rawUsers {
-				if m.rawUsers[i].ID == userID {
-					m.rawUsers[i].Attributes = applyDemoAttributes(m.rawUsers[i].Attributes, insert, remove)
-					if avatarPtr != nil {
-						m.rawUsers[i].Avatar = *avatarPtr
-					} else if clearAvatar {
-						m.rawUsers[i].Avatar = ""
-					}
-					break
-				}
-			}
-			m.refreshViewItems()
-			return m.notifyInfo("Updated attributes for " + userID)
-		}
-
 		input := lldap.UpdateUserInput{
 			ID:               userID,
 			Avatar:           avatarPtr,
 			RemoveAttributes: remove,
 			InsertAttributes: insert,
 		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			err := client.UpdateUser(ctx, input)
-			return mutationDoneMsg{summary: "Updated attributes for " + userID, err: err, refresh: err == nil, sessionGen: gen}
-		}
+		return m.runMutation("Updated attributes for "+userID, func(ctx context.Context, b DirectoryBackend) error {
+			return b.UpdateUser(ctx, input)
+		})
 
 	case strings.HasPrefix(msg.ID, formGroupAttrsPrefix):
 		gid, err := strconv.Atoi(strings.TrimPrefix(msg.ID, formGroupAttrsPrefix))
@@ -404,31 +382,14 @@ func (m *App) handleAttributesFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			return m.toast.Show("No attribute changes to save", toast.KindInfo, defaultToastWindow)
 		}
 
-		if m.isDemo() {
-			for i := range m.rawGroups {
-				if m.rawGroups[i].ID == gid {
-					m.rawGroups[i].Attributes = applyDemoAttributes(m.rawGroups[i].Attributes, insert, remove)
-					break
-				}
-			}
-			m.refreshViewItems()
-			return m.notifyInfo("Updated attributes for " + g.DisplayName)
-		}
-
 		input := lldap.UpdateGroupInput{
 			ID:               gid,
 			RemoveAttributes: remove,
 			InsertAttributes: insert,
 		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			err := client.UpdateGroup(ctx, input)
-			return mutationDoneMsg{summary: "Updated attributes for " + g.DisplayName, err: err, refresh: err == nil, sessionGen: gen}
-		}
+		return m.runMutation("Updated attributes for "+g.DisplayName, func(ctx context.Context, b DirectoryBackend) error {
+			return b.UpdateGroup(ctx, input)
+		})
 	}
 	return nil
 }

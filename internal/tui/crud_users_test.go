@@ -33,7 +33,7 @@ func TestUsersCRUDDemoMode(t *testing.T) {
 	}
 
 	// Submit new user.
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID: formUserCreateID,
 		Values: map[string]string{
 			"id":           "carol",
@@ -43,7 +43,7 @@ func TestUsersCRUDDemoMode(t *testing.T) {
 			"last_name":    "Lee",
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	if len(app.rawUsers) != initial+1 {
 		t.Fatalf("expected %d users after create, got %d", initial+1, len(app.rawUsers))
 	}
@@ -56,7 +56,7 @@ func TestUsersCRUDDemoMode(t *testing.T) {
 	}
 
 	// Submit edit.
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd = app.Update(form.SubmitMsg{
 		ID: formUserEditID,
 		Values: map[string]string{
 			"id":           "carol",
@@ -64,22 +64,22 @@ func TestUsersCRUDDemoMode(t *testing.T) {
 			"display_name": "Carol Lee",
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	u, ok := app.findUser("carol")
 	if !ok || u.Email != "carol.lee@example.com" || u.DisplayName != "Carol Lee" {
 		t.Fatalf("unexpected edited user: %+v", u)
 	}
 
 	// Cancel delete keeps user.
-	m, _ = app.Update(confirm.ResultMsg{ID: confirmUserDelPrefix + "carol", Confirmed: false})
-	app = m.(App)
+	m, cmd = app.Update(confirm.ResultMsg{ID: confirmUserDelPrefix + "carol", Confirmed: false})
+	app = execCmds(t, m.(App), cmd)
 	if _, ok := app.findUser("carol"); !ok {
 		t.Fatal("expected cancelled delete to keep user")
 	}
 
 	// Confirm delete removes user.
-	m, _ = app.Update(confirm.ResultMsg{ID: confirmUserDelPrefix + "carol", Confirmed: true})
-	app = m.(App)
+	m, cmd = app.Update(confirm.ResultMsg{ID: confirmUserDelPrefix + "carol", Confirmed: true})
+	app = execCmds(t, m.(App), cmd)
 	if _, ok := app.findUser("carol"); ok {
 		t.Fatal("expected confirmed delete to remove user")
 	}

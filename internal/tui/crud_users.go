@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -91,30 +89,9 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			FirstName:   msg.Values["first_name"],
 			LastName:    msg.Values["last_name"],
 		}
-		if m.isDemo() {
-			if _, exists := m.findUser(input.ID); exists {
-				return m.toast.Show("User already exists: "+input.ID, toast.KindError, defaultToastWindow)
-			}
-			m.rawUsers = append(m.rawUsers, lldap.User{
-				ID:           input.ID,
-				Email:        input.Email,
-				DisplayName:  input.DisplayName,
-				FirstName:    input.FirstName,
-				LastName:     input.LastName,
-				CreationDate: time.Now().UTC().Format(time.RFC3339),
-			})
-			m.refreshViewItems()
-			return m.notifyInfo("Created user " + input.ID)
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			_, err := client.CreateUser(ctx, input)
-			return mutationDoneMsg{summary: "Created user " + input.ID, err: err, refresh: err == nil, sessionGen: gen}
-		}
+		return m.runMutation("Created user "+input.ID, func(ctx context.Context, b DirectoryBackend) error {
+			return b.CreateUser(ctx, input)
+		})
 
 	case formUserEditID:
 		id := msg.Values["id"]
@@ -123,27 +100,6 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		display, hasDisplay := msg.Values["display_name"]
 		first, hasFirst := msg.Values["first_name"]
 		last, hasLast := msg.Values["last_name"]
-		if m.isDemo() {
-			for i := range m.rawUsers {
-				if m.rawUsers[i].ID == id {
-					if hasEmail {
-						m.rawUsers[i].Email = email
-					}
-					if hasDisplay {
-						m.rawUsers[i].DisplayName = display
-					}
-					if hasFirst {
-						m.rawUsers[i].FirstName = first
-					}
-					if hasLast {
-						m.rawUsers[i].LastName = last
-					}
-					break
-				}
-			}
-			m.refreshViewItems()
-			return m.notifyInfo("Updated user " + id)
-		}
 		input := lldap.UpdateUserInput{ID: id}
 		if hasEmail && (!hasExisting || email != existing.Email) {
 			input.Email = &email
@@ -160,35 +116,15 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		if input.Email == nil && input.DisplayName == nil && input.FirstName == nil && input.LastName == nil {
 			return m.toast.Show("No changes to save", toast.KindInfo, defaultToastWindow)
 		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			err := client.UpdateUser(ctx, input)
-			return mutationDoneMsg{summary: "Updated user " + id, err: err, refresh: err == nil, sessionGen: gen}
-		}
+		return m.runMutation("Updated user "+id, func(ctx context.Context, b DirectoryBackend) error {
+			return b.UpdateUser(ctx, input)
+		})
 	}
 	return nil
 }
 
 func (m *App) handleUserDeleteConfirm(userID string) tea.Cmd {
-	if m.isDemo() {
-		m.rawUsers = slices.DeleteFunc(m.rawUsers, func(u lldap.User) bool { return u.ID == userID })
-		for gi := range m.rawGroups {
-			m.rawGroups[gi].Users = slices.DeleteFunc(m.rawGroups[gi].Users, func(u lldap.User) bool { return u.ID == userID })
-		}
-		m.refreshViewItems()
-		return m.notifyInfo("Deleted user " + userID)
-	}
-	client := m.opts.Client
-	timeout := m.requestTimeout()
-	gen := m.sessionGen
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		err := client.DeleteUser(ctx, userID)
-		return mutationDoneMsg{summary: "Deleted user " + userID, err: err, refresh: err == nil, sessionGen: gen}
-	}
+	return m.runMutation("Deleted user "+userID, func(ctx context.Context, b DirectoryBackend) error {
+		return b.DeleteUser(ctx, userID)
+	})
 }
