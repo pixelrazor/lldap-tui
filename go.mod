@@ -10,6 +10,7 @@ require (
 	github.com/gtank/ristretto255 v0.2.0
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 )
 
 require (

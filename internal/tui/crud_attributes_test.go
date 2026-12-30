@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +33,47 @@ func writeTempJPEG(t *testing.T) string {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatalf("close temp jpeg: %v", err)
+	}
+	return path
+}
+
+func writeTempPNG(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "avatar.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create temp png: %v", err)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	// (0,0) left fully transparent to verify white background compositing.
+	img.Set(0, 0, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+	img.Set(4, 4, color.NRGBA{R: 220, G: 40, B: 40, A: 255})
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		t.Fatalf("encode png: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close temp png: %v", err)
+	}
+	return path
+}
+
+func writeTempGIF(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "avatar.gif")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create temp gif: %v", err)
+	}
+	pal := color.Palette{color.White, color.RGBA{R: 30, G: 150, B: 90, A: 255}}
+	img := image.NewPaletted(image.Rect(0, 0, 8, 8), pal)
+	img.SetColorIndex(2, 2, 1)
+	if err := gif.Encode(f, img, nil); err != nil {
+		_ = f.Close()
+		t.Fatalf("encode gif: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close temp gif: %v", err)
 	}
 	return path
 }
@@ -61,13 +106,66 @@ func TestParseAttributeInputValidation(t *testing.T) {
 		t.Fatalf("expected trimmed list values, got %v err=%v", vals, err)
 	}
 
-	// JPEG validation rejects non-JPEG files.
-	badFile := filepath.Join(t.TempDir(), "not-jpeg.txt")
+	// Non-image files are rejected.
+	badFile := filepath.Join(t.TempDir(), "not-image.txt")
 	if err := os.WriteFile(badFile, []byte("hello world"), 0o600); err != nil {
 		t.Fatalf("write bad file: %v", err)
 	}
-	if _, err := loadJPEGAsBase64(badFile); err == nil {
-		t.Fatal("expected loadJPEGAsBase64 to reject non-JPEG file")
+	if _, err := loadImageAsJPEGBase64(badFile); err == nil {
+		t.Fatal("expected loadImageAsJPEGBase64 to reject non-image file")
+	}
+}
+
+func TestAvatarAutoConvertFromPNGAndGIF(t *testing.T) {
+	// PNG with transparency converts to valid JPEG composited onto white.
+	pngPath := writeTempPNG(t)
+	b64, err := loadImageAsJPEGBase64(pngPath)
+	if err != nil {
+		t.Fatalf("expected PNG auto-conversion to succeed: %v", err)
+	}
+	jpgBytes, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("decode base64: %v", err)
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(jpgBytes))
+	if err != nil {
+		t.Fatalf("expected converted PNG to decode as JPEG: %v", err)
+	}
+	r, g, b, _ := decoded.At(0, 0).RGBA()
+	if r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+		t.Fatalf("expected transparent PNG pixel composited onto white, got RGB(%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+
+	// GIF converts to valid JPEG.
+	gifPath := writeTempGIF(t)
+	b64, err = loadImageAsJPEGBase64(gifPath)
+	if err != nil {
+		t.Fatalf("expected GIF auto-conversion to succeed: %v", err)
+	}
+	jpgBytes, err = base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("decode gif base64: %v", err)
+	}
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(jpgBytes)); err != nil {
+		t.Fatalf("expected converted GIF to decode as JPEG: %v", err)
+	}
+
+	// Existing JPEG passes through byte-for-byte unchanged.
+	jpgPath := writeTempJPEG(t)
+	orig, err := os.ReadFile(jpgPath)
+	if err != nil {
+		t.Fatalf("read original jpeg: %v", err)
+	}
+	b64, err = loadImageAsJPEGBase64(jpgPath)
+	if err != nil {
+		t.Fatalf("expected JPEG passthrough to succeed: %v", err)
+	}
+	got, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatalf("decode jpeg base64: %v", err)
+	}
+	if !bytes.Equal(orig, got) {
+		t.Fatal("expected existing JPEG bytes to pass through without re-encoding")
 	}
 }
 
