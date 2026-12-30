@@ -736,6 +736,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Batch(toastCmd, m.handleGroupDeleteConfirm(gid))
 				}
 			}
+			if strings.HasPrefix(msg.ID, confirmSchemaAttrDelPrefix) || strings.HasPrefix(msg.ID, confirmSchemaClassDelPrefix) {
+				return m, tea.Batch(toastCmd, m.handleSchemaDeleteConfirm(msg.ID))
+			}
 		}
 		return m, toastCmd
 
@@ -743,6 +746,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.ID == formGroupCreateID || strings.HasPrefix(msg.ID, formGroupEditPrefix):
 			return m, tea.Batch(toastCmd, m.handleGroupFormSubmit(msg))
+		case msg.ID == formSchemaAttrCreateID || msg.ID == formSchemaClassCreateID:
+			return m, tea.Batch(toastCmd, m.handleSchemaFormSubmit(msg))
 		case strings.HasPrefix(msg.ID, formPasswordPrefix):
 			return m, tea.Batch(toastCmd, m.handlePasswordFormSubmit(msg))
 		case msg.ID == formResetStep1ID || msg.ID == formResetStep2ID:
@@ -1049,8 +1054,18 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openCreateUserForm()
 		case TabGroups:
 			return m, m.openCreateGroupForm()
+		case TabSchema:
+			return m, m.openCreateSchemaAttrForm()
 		}
 		return m, nil
+	case key.Matches(msg, m.keys.NewObjectClass):
+		if m.activeTab != TabSchema {
+			return m, nil
+		}
+		if ok, reason := m.canManageDirectory(); !ok {
+			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+		}
+		return m, m.openCreateSchemaClassForm()
 	case key.Matches(msg, m.keys.Edit):
 		switch m.activeTab {
 		case TabUsers:
@@ -1080,6 +1095,8 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.openDeleteUserConfirm()
 		case TabGroups:
 			return m, m.openDeleteGroupConfirm()
+		case TabSchema:
+			return m, m.openDeleteSchemaItemConfirm()
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.Members):
