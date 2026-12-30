@@ -6,6 +6,8 @@
   <img src="https://img.shields.io/badge/License-MIT-89b4fa" alt="MIT License" />
   <br /><br />
   <strong>Fast, friendly terminal management for <a href="https://github.com/lldap/lldap">LLDAP</a> — built with Bubble Tea v2 and Lip Gloss v2.</strong>
+  <br /><br />
+  <img src="docs/assets/demo.gif" alt="lldap-tui interactive demo" width="840" />
 </div>
 
 ---
