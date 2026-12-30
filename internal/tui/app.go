@@ -196,6 +196,7 @@ func NewApp(opts Options) App {
 			Timeout:       timeout,
 			StoragePolicy: opts.SessionStore.Policy(),
 			Styles:        styles,
+			Logger:        opts.Logger,
 		}),
 		usersView:   users.New(styles),
 		groupsView:  groups.New(styles),
@@ -537,6 +538,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.opts.Logger.Warn("failed to store refresh token", "err", err)
 			}
 		}
+		if m.opts.Logger != nil {
+			m.opts.Logger.Info("entered workspace after login", "url", msg.URL, "user", msg.Username, "remember", msg.Remember)
+		}
 		m.statusMsg = "Signed in as " + msg.Username
 		cmds = append(cmds, m.toast.Show("Signed in as "+msg.Username, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
 		return m, tea.Batch(cmds...)
@@ -544,6 +548,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case login.DemoMsg:
 		m.enterDemoMode()
 		return m, tea.Batch(toastCmd, m.toast.Show("Exploring demo data", toast.KindInfo, defaultToastWindow))
+
+	case login.QuitMsg:
+		return m, tea.Quit
 
 	case login.ResetRequestedMsg:
 		return m, tea.Batch(toastCmd, m.handleResetRequested(msg))
@@ -607,8 +614,12 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewItems()
 		m.loginView.ClearPassword()
 		m.mode = modeLogin
-		if msg.err != nil && m.opts.Logger != nil {
-			m.opts.Logger.Warn("logout returned warning", "err", msg.err)
+		if m.opts.Logger != nil {
+			if msg.err != nil {
+				m.opts.Logger.Warn("logout returned warning", "err", msg.err)
+			} else {
+				m.opts.Logger.Info("signed out")
+			}
 		}
 		return m, tea.Batch(toastCmd, m.toast.Show("Signed out", toast.KindInfo, defaultToastWindow))
 
@@ -680,10 +691,16 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, toastCmd)
 		}
 		if msg.err != nil {
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("mutation failed", "summary", msg.summary, "err", msg.err)
+			}
 			m.errMsg = msg.err.Error()
 			m.statusMsg = "Action failed"
 			cmds = append(cmds, m.toast.Show(msg.err.Error(), toast.KindError, defaultToastWindow))
 		} else {
+			if m.opts.Logger != nil {
+				m.opts.Logger.Debug("mutation succeeded", "summary", msg.summary)
+			}
 			m.errMsg = ""
 			cmds = append(cmds, m.notifyInfo(msg.summary))
 		}
@@ -715,9 +732,15 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, toastCmd
 		}
 		if msg.Err != nil {
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("directory refresh failed", "err", msg.Err)
+			}
 			m.errMsg = msg.Err.Error()
 			m.statusMsg = "Refresh failed"
 			return m, tea.Batch(toastCmd, m.toast.Show("Refresh failed: "+msg.Err.Error(), toast.KindError, defaultToastWindow))
+		}
+		if m.opts.Logger != nil {
+			m.opts.Logger.Debug("directory data loaded", "users", len(msg.Users), "groups", len(msg.Groups))
 		}
 		m.rawUsers = msg.Users
 		m.rawGroups = msg.Groups
@@ -829,7 +852,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeLogin {
-			if msg.String() == "T" {
+			if msg.String() == "T" && !m.loginView.EditingText() {
 				m.openThemePicker()
 				return m, toastCmd
 			}
@@ -854,9 +877,36 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		next, cmd := m.updateWorkspaceKey(msg)
 		return next, tea.Batch(toastCmd, cmd)
-	}
 
-	return m, toastCmd
+	default:
+		// Forward internal async/tick messages (such as loginResultMsg and
+		// textinput cursor blink messages) to the active input owner.
+		var cmds []tea.Cmd
+		if toastCmd != nil {
+			cmds = append(cmds, toastCmd)
+		}
+		switch {
+		case m.form.IsOpen():
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg, m.zones)
+			if cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		case m.mode == modeLogin:
+			var cmd tea.Cmd
+			m.loginView, cmd = m.loginView.Update(msg, m.zones)
+			if cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		case m.filter.Active():
+			var cmd tea.Cmd
+			m.filter, cmd = m.filter.Update(msg)
+			if cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+		return m, tea.Batch(cmds...)
+	}
 }
 
 func (m *App) openThemePicker() {
@@ -1061,20 +1111,25 @@ func (m App) renderHeader(width int) string {
 			}
 		}
 		authBadge = m.styles.BadgeOK.Render(label)
-	} else {
+	} else if m.mode == modeWorkspace {
 		authBadge = m.styles.BadgeWarn.Render("DEMO MODE")
 	}
 
 	left := lipgloss.JoinHorizontal(lipgloss.Center, title, " ", ver)
-	right := lipgloss.JoinHorizontal(lipgloss.Center, themeBadge, " ", authBadge)
+	right := themeBadge
+	if authBadge != "" {
+		right = lipgloss.JoinHorizontal(lipgloss.Center, themeBadge, " ", authBadge)
+	}
 	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right)-2, 1)
 
 	if m.zones != nil {
 		tw := lipgloss.Width(themeBadge)
-		aw := lipgloss.Width(authBadge)
 		rightStartX := 1 + lipgloss.Width(left) + gap
 		m.zones.Register("header.theme", layout.Rect{X: rightStartX, Y: 0, W: tw, H: 1})
-		m.zones.Register("header.auth", layout.Rect{X: rightStartX + tw + 1, Y: 0, W: aw, H: 1})
+		if authBadge != "" {
+			aw := lipgloss.Width(authBadge)
+			m.zones.Register("header.auth", layout.Rect{X: rightStartX + tw + 1, Y: 0, W: aw, H: 1})
+		}
 	}
 
 	return m.styles.Header.Width(width).Render(left + strings.Repeat(" ", gap) + right)
