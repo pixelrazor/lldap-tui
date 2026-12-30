@@ -36,22 +36,26 @@ type resetDoneMsg struct {
 }
 
 func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
-	url := strings.TrimSpace(msg.URL)
-	if url == "" {
-		url = m.currentURL
+	rawURL := strings.TrimSpace(msg.URL)
+	if rawURL == "" {
+		rawURL = m.currentURL
 	}
-	if url == "" {
+	if rawURL == "" {
 		return m.toast.Show("Enter a server URL first to reset your password", toast.KindWarn, defaultToastWindow)
+	}
+	normalizedURL, err := lldap.ValidateBaseURL(rawURL)
+	if err != nil {
+		return m.toast.Show(err.Error(), toast.KindError, defaultToastWindow)
 	}
 	timeout := m.requestTimeout()
 	username := strings.TrimSpace(msg.Username)
 	return func() tea.Msg {
-		client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		settings, err := client.GetSettings(ctx)
 		return resetSettingsMsg{
-			url:      url,
+			url:      normalizedURL,
 			username: username,
 			enabled:  settings.PasswordResetEnabled,
 			err:      err,
@@ -83,30 +87,36 @@ func (m *App) openResetStep2Form(url string) tea.Cmd {
 }
 
 func (m *App) handleResetFormSubmit(msg form.SubmitMsg) tea.Cmd {
-	url := msg.Values["url"]
+	normalizedURL, err := lldap.ValidateBaseURL(msg.Values["url"])
+	if err != nil {
+		return m.toast.Show(err.Error(), toast.KindError, defaultToastWindow)
+	}
 	timeout := m.requestTimeout()
 
 	switch msg.ID {
 	case formResetStep1ID:
 		username := msg.Values["username"]
 		return func() tea.Msg {
-			client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+			client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			err := client.RequestPasswordReset(ctx, username)
-			return resetStep1DoneMsg{url: url, err: err}
+			return resetStep1DoneMsg{url: normalizedURL, err: err}
 		}
 
 	case formResetStep2ID:
 		token := msg.Values["token"]
 		newPW := msg.Values["new_password"]
 		return func() tea.Msg {
-			client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+			client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			info, err := client.ValidateResetToken(ctx, token)
 			if err != nil {
 				return resetDoneMsg{err: err}
+			}
+			if info.Token == "" || info.UserID == "" {
+				return resetDoneMsg{err: errors.New("server returned an incomplete reset token response")}
 			}
 			err = client.SetPasswordWithToken(ctx, info.Token, info.UserID, newPW)
 			return resetDoneMsg{userID: info.UserID, err: err}

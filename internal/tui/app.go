@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +128,7 @@ type App struct {
 
 	connected   bool
 	pendingAuth bool
+	sessionGen  uint64
 	claims      lldap.JWTClaims
 	currentURL  string
 	currentUser string
@@ -236,8 +238,11 @@ func (m App) Init() tea.Cmd {
 }
 
 func (m *App) enterDemoMode() {
+	m.sessionGen++
 	m.mode = modeWorkspace
 	m.connected = false
+	m.pendingAuth = false
+	m.claims = lldap.JWTClaims{}
 	m.rawUsers, m.rawGroups, m.rawSchema = demoData()
 	m.refreshViewItems()
 	m.statusMsg = "Demo mode — press L or click DEMO MODE to sign in"
@@ -300,13 +305,14 @@ func (m App) tryCachedRefreshCmd() tea.Cmd {
 	url := m.opts.Config.URL
 	user := m.opts.Config.Username
 	timeout := m.requestTimeout()
+	gen := m.sessionGen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
 		rt, err := store.Get(ctx, url, user)
 		if err != nil {
-			return sessionRefreshResultMsg{err: err}
+			return sessionRefreshResultMsg{err: err, sessionGen: gen}
 		}
 
 		client := lldap.NewClient(
@@ -323,9 +329,9 @@ func (m App) tryCachedRefreshCmd() tea.Cmd {
 		)
 		tokens, err := client.Refresh(ctx)
 		if err != nil {
-			return sessionRefreshResultMsg{err: err}
+			return sessionRefreshResultMsg{err: err, sessionGen: gen}
 		}
-		return sessionRefreshResultMsg{tokens: tokens, client: client}
+		return sessionRefreshResultMsg{tokens: tokens, client: client, sessionGen: gen}
 	}
 }
 
@@ -334,38 +340,46 @@ func (m App) fetchDataCmd() tea.Cmd {
 	timeout := m.requestTimeout()
 	selfService := m.isSelfService()
 	selfID := m.effectiveUserID()
+	gen := m.sessionGen
 	return func() tea.Msg {
+		if client == nil {
+			return DataLoadedMsg{Err: errors.New("not signed in"), sessionGen: gen}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		if selfService && selfID != "" {
+		if selfService {
+			if selfID == "" {
+				return DataLoadedMsg{Err: errors.New("unable to determine signed-in user"), sessionGen: gen}
+			}
 			u, err := client.GetUser(ctx, selfID)
 			if err != nil {
-				return DataLoadedMsg{Err: err}
+				return DataLoadedMsg{Err: err, sessionGen: gen}
 			}
 			var users []lldap.User
 			if u != nil {
 				users = []lldap.User{*u}
 			}
 			return DataLoadedMsg{
-				Users:  users,
-				Groups: selfServiceGroups(u),
+				Users:      users,
+				Groups:     selfServiceGroups(u),
+				sessionGen: gen,
 			}
 		}
 
 		u, err := client.ListUsers(ctx)
 		if err != nil {
-			return DataLoadedMsg{Err: err}
+			return DataLoadedMsg{Err: err, sessionGen: gen}
 		}
 		g, err := client.ListGroups(ctx)
 		if err != nil {
-			return DataLoadedMsg{Err: err}
+			return DataLoadedMsg{Err: err, sessionGen: gen}
 		}
 		s, err := client.GetSchema(ctx)
 		if err != nil {
-			return DataLoadedMsg{Err: err}
+			return DataLoadedMsg{Err: err, sessionGen: gen}
 		}
-		return DataLoadedMsg{Users: u, Groups: g, Schema: s}
+		return DataLoadedMsg{Users: u, Groups: g, Schema: s, sessionGen: gen}
 	}
 }
 
@@ -416,6 +430,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case sessionRefreshResultMsg:
+		if msg.sessionGen != m.sessionGen {
+			return m, toastCmd
+		}
 		m.pendingAuth = false
 		if msg.err != nil {
 			if errors.Is(msg.err, session.ErrKeyringUnavailable) {
@@ -427,9 +444,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, toastCmd
 		}
+		m.sessionGen++
 		m.opts.Client = msg.client
 		m.connected = true
 		m.mode = modeWorkspace
+		m.claims = lldap.JWTClaims{}
 		if parsed, err := lldap.ParseJWTClaims(msg.tokens.Token); err == nil {
 			m.claims = parsed
 			m.currentUser = parsed.User
@@ -438,12 +457,15 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(toastCmd, m.fetchDataCmd())
 
 	case login.SuccessMsg:
+		m.sessionGen++
+		m.pendingAuth = false
 		m.opts.Client = msg.Client
 		m.currentURL = msg.URL
 		m.currentUser = msg.Username
 		m.connected = true
 		m.mode = modeWorkspace
 		m.errMsg = ""
+		m.claims = lldap.JWTClaims{}
 		if parsed, err := lldap.ParseJWTClaims(msg.Tokens.Token); err == nil {
 			m.claims = parsed
 		}
@@ -475,6 +497,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(toastCmd, m.handleResetRequested(msg))
 
 	case resetSettingsMsg:
+		if m.mode != modeLogin {
+			return m, toastCmd
+		}
 		if msg.err != nil {
 			return m, tea.Batch(toastCmd, m.toast.Show("Could not check server settings: "+msg.err.Error(), toast.KindError, defaultToastWindow))
 		}
@@ -484,8 +509,21 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(toastCmd, m.openResetStep1Form(msg.url, msg.username))
 
 	case resetStep1DoneMsg:
+		if m.mode != modeLogin {
+			return m, toastCmd
+		}
 		if msg.err != nil {
-			return m, tea.Batch(toastCmd, m.toast.Show("Reset email failed: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+			var httpErr *lldap.HTTPStatusError
+			if errors.As(msg.err, &httpErr) && (httpErr.StatusCode == http.StatusBadRequest || httpErr.StatusCode == http.StatusNotFound) {
+				if m.opts.Logger != nil {
+					m.opts.Logger.Debug("password reset request returned non-2xx", "status", httpErr.StatusCode)
+				}
+				return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url))
+			}
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("password reset request failed", "err", msg.err)
+			}
+			return m, tea.Batch(toastCmd, m.toast.Show("Could not send reset email. Please try again later.", toast.KindError, defaultToastWindow))
 		}
 		return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url))
 
@@ -497,9 +535,21 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(toastCmd, m.toast.Show(m.statusMsg, toast.KindInfo, defaultToastWindow))
 
 	case logoutDoneMsg:
+		m.sessionGen++
 		m.opts.Client = nil
 		m.connected = false
+		m.pendingAuth = false
 		m.claims = lldap.JWTClaims{}
+		m.currentURL = ""
+		m.currentUser = ""
+		m.errMsg = ""
+		m.statusMsg = ""
+		m.draggingDivider = false
+		m.picker.Close()
+		m.confirm.Close()
+		m.form.Close()
+		m.multi.Close()
+		m.filter.Clear()
 		m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
 		m.refreshViewItems()
 		m.loginView.ClearPassword()
@@ -561,14 +611,26 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case mutationDoneMsg:
+		if msg.sessionGen != m.sessionGen {
+			return m, toastCmd
+		}
+		var cmds []tea.Cmd
+		if toastCmd != nil {
+			cmds = append(cmds, toastCmd)
+		}
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 			m.statusMsg = "Action failed"
-			return m, tea.Batch(toastCmd, m.toast.Show(msg.err.Error(), toast.KindError, defaultToastWindow))
+			cmds = append(cmds, m.toast.Show(msg.err.Error(), toast.KindError, defaultToastWindow))
+		} else {
+			m.errMsg = ""
+			m.statusMsg = msg.summary
+			cmds = append(cmds, m.toast.Show(msg.summary, toast.KindInfo, defaultToastWindow))
 		}
-		m.errMsg = ""
-		m.statusMsg = msg.summary
-		return m, tea.Batch(toastCmd, m.toast.Show(msg.summary, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
+		if msg.refresh && m.connected && m.opts.Client != nil {
+			cmds = append(cmds, m.fetchDataCmd())
+		}
+		return m, tea.Batch(cmds...)
 
 	case directory.ActivateMsg:
 		switch m.activeTab {
@@ -589,6 +651,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case DataLoadedMsg:
+		if msg.sessionGen != m.sessionGen {
+			return m, toastCmd
+		}
 		if msg.Err != nil {
 			m.errMsg = msg.Err.Error()
 			m.statusMsg = "Refresh failed"

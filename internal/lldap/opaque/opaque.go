@@ -57,10 +57,15 @@ var (
 	strSessionKey         = []byte("SessionKey")
 	strServerMAC          = []byte("ServerMAC")
 	strClientMAC          = []byte("ClientMAC")
-	errInvalidLogin       = errors.New("opaque: invalid credentials or server authentication failed")
-	errSerialization      = errors.New("opaque: malformed message")
-	errIdentityElement    = errors.New("opaque: identity group element rejected")
+	// ErrInvalidLogin is returned when the server authentication or envelope check fails.
+	ErrInvalidLogin = errors.New("opaque: invalid credentials or server authentication failed")
+	// ErrSerialization is returned when an OPAQUE wire message is malformed.
+	ErrSerialization = errors.New("opaque: malformed message")
+	// ErrIdentityElement is returned when a peer sends the Ristretto255 identity element.
+	ErrIdentityElement = errors.New("opaque: identity group element rejected")
 )
+
+const maxPasswordBytes = 65535
 
 // RegistrationState holds client state between [StartRegistration] and [FinishRegistration].
 type RegistrationState struct {
@@ -70,6 +75,9 @@ type RegistrationState struct {
 
 // Zeroize overwrites sensitive password bytes held in s.
 func (s *RegistrationState) Zeroize() {
+	if s == nil {
+		return
+	}
 	clear(s.password)
 	if s.blind != nil {
 		s.blind.Zero()
@@ -87,6 +95,9 @@ type LoginState struct {
 
 // Zeroize overwrites sensitive password and ephemeral key material held in s.
 func (s *LoginState) Zeroize() {
+	if s == nil {
+		return
+	}
 	clear(s.password)
 	clear(s.serializedReq)
 	if s.blind != nil {
@@ -107,9 +118,12 @@ type LoginFinishResult struct {
 }
 
 // StartRegistration begins an OPAQUE registration handshake for password.
-// It returns the serialized 32-byte RegistrationRequest and the client state
+// It returns the serialized 32-byte RegistrationRequest and the [RegistrationState]
 // required for [FinishRegistration].
 func StartRegistration(password []byte, rng io.Reader) ([]byte, *RegistrationState, error) {
+	if len(password) > maxPasswordBytes {
+		return nil, nil, fmt.Errorf("%w: password exceeds %d bytes", ErrSerialization, maxPasswordBytes)
+	}
 	if rng == nil {
 		rng = rand.Reader
 	}
@@ -137,7 +151,7 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 		rng = rand.Reader
 	}
 	if len(registrationResponse) != elemLen+keyLen {
-		return nil, fmt.Errorf("%w: registration response length %d, want %d", errSerialization, len(registrationResponse), elemLen+keyLen)
+		return nil, fmt.Errorf("%w: registration response length %d, want %d", ErrSerialization, len(registrationResponse), elemLen+keyLen)
 	}
 
 	beta, err := decodeNonIdentityElement(registrationResponse[:elemLen])
@@ -145,8 +159,8 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 		return nil, err
 	}
 	serverPK := registrationResponse[elemLen : elemLen+keyLen]
-	if _, err := ristretto255.NewIdentityElement().SetCanonicalBytes(serverPK); err != nil {
-		return nil, fmt.Errorf("%w: invalid server public key: %w", errSerialization, err)
+	if _, err := decodeNonIdentityElement(serverPK); err != nil {
+		return nil, fmt.Errorf("%w: invalid server public key: %w", ErrSerialization, err)
 	}
 
 	randomizedPwd := passwordDerivedKey(state.password, state.blind, beta)
@@ -156,6 +170,7 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 	if err != nil {
 		return nil, err
 	}
+	defer clear(maskingKey)
 
 	var envNonce [nonceLen]byte
 	if _, err := io.ReadFull(rng, envNonce[:]); err != nil {
@@ -166,16 +181,17 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 	if err != nil {
 		return nil, err
 	}
-	clientSK.Zero()
+	defer clientSK.Zero()
 
 	idU := lengthPrefix(clientPK, 2)
 	idS := lengthPrefix(serverPK, 2)
 	aad := concat(serverPK, idS, idU)
 
-	envHMAC, _, err := sealEnvelopeRaw(randomizedPwd, envNonce[:], aad)
+	envHMAC, exportKey, err := sealEnvelopeRaw(randomizedPwd, envNonce[:], aad)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(exportKey)
 
 	// RegistrationUpload wire format: client_s_pk (32) || masking_key (64) || nonce (32) || hmac (64).
 	upload := concat(clientPK, maskingKey, envNonce[:], envHMAC)
@@ -183,9 +199,12 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 }
 
 // StartLogin begins an OPAQUE login handshake for password.
-// It returns the serialized 96-byte CredentialRequest and the client state
+// It returns the serialized 96-byte CredentialRequest and the [LoginState]
 // required for [FinishLogin].
 func StartLogin(password []byte, rng io.Reader) ([]byte, *LoginState, error) {
+	if len(password) > maxPasswordBytes {
+		return nil, nil, fmt.Errorf("%w: password exceeds %d bytes", ErrSerialization, maxPasswordBytes)
+	}
 	if rng == nil {
 		rng = rand.Reader
 	}
@@ -195,12 +214,15 @@ func StartLogin(password []byte, rng io.Reader) ([]byte, *LoginState, error) {
 	}
 	ephSK, err := randomNonZeroScalar(rng)
 	if err != nil {
+		blind.Zero()
 		return nil, nil, err
 	}
 	ephPK := ristretto255.NewIdentityElement().ScalarBaseMult(ephSK).Bytes()
 
 	var clientNonce [nonceLen]byte
 	if _, err := io.ReadFull(rng, clientNonce[:]); err != nil {
+		blind.Zero()
+		ephSK.Zero()
 		return nil, nil, fmt.Errorf("opaque: generate client nonce: %w", err)
 	}
 
@@ -220,15 +242,16 @@ func StartLogin(password []byte, rng io.Reader) ([]byte, *LoginState, error) {
 }
 
 // FinishLogin verifies the server's serialized CredentialResponse and returns
-// the serialized 64-byte CredentialFinalization along with derived keys.
+// the serialized 64-byte CredentialFinalization inside [LoginFinishResult] along
+// with derived keys.
 func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResult, error) {
 	if state == nil {
 		return LoginFinishResult{}, errors.New("opaque: nil login state")
 	}
 	defer state.Zeroize()
 
-	if len(credentialResponse) < credRespMinLen {
-		return LoginFinishResult{}, fmt.Errorf("%w: credential response length %d < %d", errSerialization, len(credentialResponse), credRespMinLen)
+	if len(credentialResponse) != credRespMinLen {
+		return LoginFinishResult{}, fmt.Errorf("%w: credential response length %d, want %d", ErrSerialization, len(credentialResponse), credRespMinLen)
 	}
 
 	beta, err := decodeNonIdentityElement(credentialResponse[:elemLen])
@@ -238,16 +261,13 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	maskingNonce := credentialResponse[elemLen : elemLen+nonceLen]
 	maskedResp := credentialResponse[elemLen+nonceLen : elemLen+nonceLen+maskedRespLen]
 	ke2 := credentialResponse[elemLen+nonceLen+maskedRespLen:]
-	if len(ke2) != ke2MessageLen {
-		return LoginFinishResult{}, fmt.Errorf("%w: ke2 length %d, want %d", errSerialization, len(ke2), ke2MessageLen)
-	}
-	serverNonce := ke2[:nonceLen]
+	// ke2 layout: server_nonce (32) || server_e_pk (32) || server_mac (64).
 	serverEPKBytes := ke2[nonceLen : nonceLen+keyLen]
 	serverMAC := ke2[nonceLen+keyLen:]
 
-	serverEPK, err := ristretto255.NewIdentityElement().SetCanonicalBytes(serverEPKBytes)
+	serverEPK, err := decodeNonIdentityElement(serverEPKBytes)
 	if err != nil {
-		return LoginFinishResult{}, fmt.Errorf("%w: invalid server ephemeral key: %w", errSerialization, err)
+		return LoginFinishResult{}, fmt.Errorf("%w: invalid server ephemeral key: %w", ErrSerialization, err)
 	}
 
 	randomizedPwd := passwordDerivedKey(state.password, state.blind, beta)
@@ -257,13 +277,16 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
+	defer clear(maskingKey)
 
 	// Unmask server_s_pk (32) || envelope (nonce 32 || hmac 64).
 	xorPad, err := hkdfExpandFromPRK(maskingKey, concat(maskingNonce, strCredentialRespPad), maskedRespLen)
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
+	defer clear(xorPad)
 	plaintext := make([]byte, maskedRespLen)
+	defer clear(plaintext)
 	for i := range plaintext {
 		plaintext[i] = xorPad[i] ^ maskedResp[i]
 	}
@@ -272,9 +295,9 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	envNonce := plaintext[keyLen : keyLen+nonceLen]
 	envHMAC := plaintext[keyLen+nonceLen:]
 
-	serverSPK, err := ristretto255.NewIdentityElement().SetCanonicalBytes(serverSPKBytes)
+	serverSPK, err := decodeNonIdentityElement(serverSPKBytes)
 	if err != nil {
-		return LoginFinishResult{}, errInvalidLogin
+		return LoginFinishResult{}, ErrInvalidLogin
 	}
 
 	clientSSK, clientSPKBytes, err := deriveStaticKeypair(randomizedPwd, envNonce)
@@ -291,8 +314,14 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
+	clearOnErr := true
+	defer func() {
+		if clearOnErr {
+			clear(exportKey)
+		}
+	}()
 	if !hmac.Equal(expectedEnvHMAC, envHMAC) {
-		return LoginFinishResult{}, errInvalidLogin
+		return LoginFinishResult{}, ErrInvalidLogin
 	}
 
 	// TripleDH key exchange (empty context matching LLDAP).
@@ -312,34 +341,45 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	dh1 := ristretto255.NewIdentityElement().ScalarMult(state.clientEphemeralSK, serverEPK).Bytes()
 	dh2 := ristretto255.NewIdentityElement().ScalarMult(state.clientEphemeralSK, serverSPK).Bytes()
 	dh3 := ristretto255.NewIdentityElement().ScalarMult(clientSSK, serverEPK).Bytes()
+	defer clear(dh1)
+	defer clear(dh2)
+	defer clear(dh3)
 	ikm := concat(dh1, dh2, dh3)
+	defer clear(ikm)
 	prk := hkdf.Extract(sha512.New, ikm, nil)
+	defer clear(prk)
 
 	handshakeSecret, err := hkdfExpandLabelFromPRK(prk, strHandshakeSecret, preambleHash)
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
+	defer clear(handshakeSecret)
 	sessionKey, err := hkdfExpandLabelFromPRK(prk, strSessionKey, preambleHash)
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
-	km2, err := hkdfExpandLabelFromPRK(hkdfPRKPassthrough(handshakeSecret), strServerMAC, nil)
+	km2, err := hkdfExpandLabelFromPRK(handshakeSecret, strServerMAC, nil)
 	if err != nil {
+		clear(sessionKey)
 		return LoginFinishResult{}, err
 	}
-	km3, err := hkdfExpandLabelFromPRK(hkdfPRKPassthrough(handshakeSecret), strClientMAC, nil)
+	defer clear(km2)
+	km3, err := hkdfExpandLabelFromPRK(handshakeSecret, strClientMAC, nil)
 	if err != nil {
+		clear(sessionKey)
 		return LoginFinishResult{}, err
 	}
+	defer clear(km3)
 
 	expectedServerMAC := computeHMAC(km2, preambleHash)
 	if !hmac.Equal(expectedServerMAC, serverMAC) {
-		return LoginFinishResult{}, errInvalidLogin
+		clear(sessionKey)
+		return LoginFinishResult{}, ErrInvalidLogin
 	}
 
 	th.Write(serverMAC)
-	_ = serverNonce // included in ke2WithoutMAC
 	clientMAC := computeHMAC(km3, th.Sum(nil))
+	clearOnErr = false
 
 	return LoginFinishResult{
 		Message:    clientMAC,
@@ -361,10 +401,13 @@ func oprfBlind(input []byte, rng io.Reader) (*ristretto255.Scalar, *ristretto255
 	dst := concat(strVOPRFHashToGroup, voprfContextString(voprfModeBase))
 	uniform, err := expandMessageXMD(sha512.New, input, dst, hashLen)
 	if err != nil {
+		blind.Zero()
 		return nil, nil, err
 	}
+	defer clear(uniform)
 	mapped, err := ristretto255.NewIdentityElement().SetUniformBytes(uniform)
 	if err != nil {
+		blind.Zero()
 		return nil, nil, fmt.Errorf("opaque: map to curve: %w", err)
 	}
 	blinded := ristretto255.NewIdentityElement().ScalarMult(blind, mapped)
@@ -373,6 +416,7 @@ func oprfBlind(input []byte, rng io.Reader) (*ristretto255.Scalar, *ristretto255
 
 func passwordDerivedKey(password []byte, blind *ristretto255.Scalar, beta *ristretto255.Element) []byte {
 	invBlind := ristretto255.NewScalar().Invert(blind)
+	defer invBlind.Zero()
 	unblinded := ristretto255.NewIdentityElement().ScalarMult(invBlind, beta)
 	finalizeDST := concat(strVOPRFFinalize, voprfContextString(voprfModeBase))
 	hashInput := concat(
@@ -380,7 +424,9 @@ func passwordDerivedKey(password []byte, blind *ristretto255.Scalar, beta *ristr
 		lengthPrefix(unblinded.Bytes(), 2),
 		lengthPrefix(finalizeDST, 2),
 	)
+	defer clear(hashInput)
 	oprfOutput := sha512.Sum512(hashInput)
+	defer clear(oprfOutput[:])
 	return argon2.IDKey(oprfOutput[:], []byte(argonSalt), argonTime, argonMemory, argonThreads, argonKeyLen)
 }
 
@@ -389,10 +435,12 @@ func deriveStaticKeypair(randomPwd, nonce []byte) (*ristretto255.Scalar, []byte,
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clear(seed)
 	uniform, err := expandMessageXMD(sha512.New, seed, strOpaqueHashToScalar, 64)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clear(uniform)
 	sk, err := ristretto255.NewScalar().SetUniformBytes(uniform)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opaque: hash to scalar: %w", err)
@@ -403,10 +451,12 @@ func deriveStaticKeypair(randomPwd, nonce []byte) (*ristretto255.Scalar, []byte,
 
 func sealEnvelopeRaw(key, nonce, aad []byte) ([]byte, []byte, error) {
 	prk := hkdf.Extract(sha512.New, key, nil)
+	defer clear(prk)
 	hmacKey, err := hkdfExpandFromPRK(prk, concat(nonce, strAuthKey), hashLen)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clear(hmacKey)
 	exportKey, err := hkdfExpandFromPRK(prk, concat(nonce, strExportKey), hashLen)
 	if err != nil {
 		return nil, nil, err
@@ -419,14 +469,14 @@ func sealEnvelopeRaw(key, nonce, aad []byte) ([]byte, []byte, error) {
 
 func decodeNonIdentityElement(raw []byte) (*ristretto255.Element, error) {
 	if len(raw) != elemLen {
-		return nil, errSerialization
+		return nil, ErrSerialization
 	}
 	elem, err := ristretto255.NewIdentityElement().SetCanonicalBytes(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errSerialization, err)
+		return nil, fmt.Errorf("%w: %w", ErrSerialization, err)
 	}
 	if elem.Equal(ristretto255.NewIdentityElement()) == 1 {
-		return nil, errIdentityElement
+		return nil, ErrIdentityElement
 	}
 	return elem, nil
 }
@@ -434,6 +484,7 @@ func decodeNonIdentityElement(raw []byte) (*ristretto255.Element, error) {
 func randomNonZeroScalar(rng io.Reader) (*ristretto255.Scalar, error) {
 	zero := ristretto255.NewScalar()
 	var buf [64]byte
+	defer clear(buf[:])
 	for {
 		if _, err := io.ReadFull(rng, buf[:]); err != nil {
 			return nil, fmt.Errorf("opaque: read random scalar: %w", err)
@@ -443,7 +494,6 @@ func randomNonZeroScalar(rng io.Reader) (*ristretto255.Scalar, error) {
 			return nil, fmt.Errorf("opaque: scalar from uniform bytes: %w", err)
 		}
 		if s.Equal(zero) == 0 {
-			clear(buf[:])
 			return s, nil
 		}
 	}
@@ -510,10 +560,6 @@ func hkdfExpandFromPRK(prk, info []byte, length int) ([]byte, error) {
 		return nil, fmt.Errorf("opaque: hkdf expand: %w", err)
 	}
 	return out, nil
-}
-
-func hkdfPRKPassthrough(prk []byte) []byte {
-	return prk
 }
 
 func hkdfExpandLabelFromPRK(prk, label, context []byte) ([]byte, error) {

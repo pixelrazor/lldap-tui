@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -16,6 +17,7 @@ import (
 const (
 	formPasswordPrefix = "user.password:"
 	minPasswordLength  = 8
+	maxPasswordBytes   = 4096
 )
 
 func userInGroup(u lldap.User, groupName string) bool {
@@ -48,8 +50,11 @@ func (m *App) passwordChangePolicy(target lldap.User) (requiresOld bool, allowed
 }
 
 func validateNewPassword(s string) error {
-	if len(s) < minPasswordLength {
+	if utf8.RuneCountInString(s) < minPasswordLength {
 		return fmt.Errorf("password must be at least %d characters", minPasswordLength)
+	}
+	if len(s) > maxPasswordBytes {
+		return fmt.Errorf("password must not exceed %d bytes", maxPasswordBytes)
 	}
 	return nil
 }
@@ -115,6 +120,10 @@ func (m *App) handlePasswordFormSubmit(msg form.SubmitMsg) tea.Cmd {
 
 	client := m.opts.Client
 	timeout := m.requestTimeout()
+	if oldPW != "" {
+		timeout *= 2 // ChangeOwnPassword runs two Argon2id handshakes plus logout.
+	}
+	gen := m.sessionGen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -124,6 +133,6 @@ func (m *App) handlePasswordFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		} else {
 			err = client.SetPassword(ctx, userID, newPW)
 		}
-		return mutationDoneMsg{summary: "Password updated for " + userID, err: err}
+		return mutationDoneMsg{summary: "Password updated for " + userID, err: err, sessionGen: gen}
 	}
 }

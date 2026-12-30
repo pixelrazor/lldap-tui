@@ -48,16 +48,18 @@ type ConfirmResultMsg struct {
 
 // DataLoadedMsg delivers asynchronously fetched LLDAP directory data.
 type DataLoadedMsg struct {
-	Users  []lldap.User
-	Groups []lldap.Group
-	Schema *lldap.Schema
-	Err    error
+	Users      []lldap.User
+	Groups     []lldap.Group
+	Schema     *lldap.Schema
+	Err        error
+	sessionGen uint64
 }
 
 type sessionRefreshResultMsg struct {
-	tokens lldap.AuthTokens
-	client *lldap.Client
-	err    error
+	tokens     lldap.AuthTokens
+	client     *lldap.Client
+	err        error
+	sessionGen uint64
 }
 
 type logoutDoneMsg struct {
@@ -65,6 +67,8 @@ type logoutDoneMsg struct {
 }
 
 type mutationDoneMsg struct {
-	summary string
-	err     error
+	summary    string
+	err        error
+	refresh    bool
+	sessionGen uint64
 }

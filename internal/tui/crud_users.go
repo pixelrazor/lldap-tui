@@ -101,26 +101,36 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		}
 		client := m.opts.Client
 		timeout := m.requestTimeout()
+		gen := m.sessionGen
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			_, err := client.CreateUser(ctx, input)
-			return mutationDoneMsg{summary: "Created user " + input.ID, err: err}
+			return mutationDoneMsg{summary: "Created user " + input.ID, err: err, refresh: err == nil, sessionGen: gen}
 		}
 
 	case formUserEditID:
 		id := msg.Values["id"]
-		email := msg.Values["email"]
-		display := msg.Values["display_name"]
-		first := msg.Values["first_name"]
-		last := msg.Values["last_name"]
+		existing, hasExisting := m.findUser(id)
+		email, hasEmail := msg.Values["email"]
+		display, hasDisplay := msg.Values["display_name"]
+		first, hasFirst := msg.Values["first_name"]
+		last, hasLast := msg.Values["last_name"]
 		if !m.connected || m.opts.Client == nil {
 			for i := range m.rawUsers {
 				if m.rawUsers[i].ID == id {
-					m.rawUsers[i].Email = email
-					m.rawUsers[i].DisplayName = display
-					m.rawUsers[i].FirstName = first
-					m.rawUsers[i].LastName = last
+					if hasEmail {
+						m.rawUsers[i].Email = email
+					}
+					if hasDisplay {
+						m.rawUsers[i].DisplayName = display
+					}
+					if hasFirst {
+						m.rawUsers[i].FirstName = first
+					}
+					if hasLast {
+						m.rawUsers[i].LastName = last
+					}
 					break
 				}
 			}
@@ -128,20 +138,30 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			m.statusMsg = "Updated user " + id
 			return m.toast.Show("Updated user "+id, toast.KindInfo, defaultToastWindow)
 		}
+		input := lldap.UpdateUserInput{ID: id}
+		if hasEmail && (!hasExisting || email != existing.Email) {
+			input.Email = &email
+		}
+		if hasDisplay && (!hasExisting || display != existing.DisplayName) {
+			input.DisplayName = &display
+		}
+		if hasFirst && (!hasExisting || first != existing.FirstName) {
+			input.FirstName = &first
+		}
+		if hasLast && (!hasExisting || last != existing.LastName) {
+			input.LastName = &last
+		}
+		if input.Email == nil && input.DisplayName == nil && input.FirstName == nil && input.LastName == nil {
+			return m.toast.Show("No changes to save", toast.KindInfo, defaultToastWindow)
+		}
 		client := m.opts.Client
 		timeout := m.requestTimeout()
-		input := lldap.UpdateUserInput{
-			ID:          id,
-			Email:       &email,
-			DisplayName: &display,
-			FirstName:   &first,
-			LastName:    &last,
-		}
+		gen := m.sessionGen
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			err := client.UpdateUser(ctx, input)
-			return mutationDoneMsg{summary: "Updated user " + id, err: err}
+			return mutationDoneMsg{summary: "Updated user " + id, err: err, refresh: err == nil, sessionGen: gen}
 		}
 	}
 	return nil
@@ -171,10 +191,11 @@ func (m *App) handleUserDeleteConfirm(userID string) tea.Cmd {
 	}
 	client := m.opts.Client
 	timeout := m.requestTimeout()
+	gen := m.sessionGen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		err := client.DeleteUser(ctx, userID)
-		return mutationDoneMsg{summary: "Deleted user " + userID, err: err}
+		return mutationDoneMsg{summary: "Deleted user " + userID, err: err, refresh: err == nil, sessionGen: gen}
 	}
 }

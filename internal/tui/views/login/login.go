@@ -322,6 +322,11 @@ func (m Model) submit() (Model, tea.Cmd) {
 		m.errMsg = "Server URL is required."
 		return m, m.setFocus(fieldURL)
 	}
+	normalizedURL, err := lldap.ValidateBaseURL(url)
+	if err != nil {
+		m.errMsg = err.Error()
+		return m, m.setFocus(fieldURL)
+	}
 	if username == "" {
 		m.errMsg = "Username is required."
 		return m, m.setFocus(fieldUser)
@@ -338,7 +343,7 @@ func (m Model) submit() (Model, tea.Cmd) {
 	timeout := m.timeout
 
 	return m, func() tea.Msg {
-		client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var (
@@ -351,7 +356,7 @@ func (m Model) submit() (Model, tea.Cmd) {
 			tokens, err = client.Login(ctx, username, password)
 		}
 		return loginResultMsg{
-			url:      url,
+			url:      normalizedURL,
 			username: username,
 			tokens:   tokens,
 			remember: remember,
@@ -445,6 +450,10 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		opaqueLine,
 	}
 
+	insecureHTTP := lldap.IsInsecureRemoteURL(m.urlInput.Value())
+	if insecureHTTP {
+		lines = append(lines, m.styles.BadgeWarn.Render("WARN")+" "+m.styles.Muted.Render("Plain http:// sends credentials unencrypted."))
+	}
 	if m.storageHint != "" {
 		lines = append(lines, m.styles.Muted.Render(m.storageHint))
 	}
@@ -470,6 +479,9 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		zones.Register("login.opaque", layout.Rect{X: innerX, Y: baseY + 10, W: innerW, H: 1})
 
 		btnY := baseY + 12
+		if insecureHTTP {
+			btnY++
+		}
 		if m.storageHint != "" {
 			btnY++
 		}
