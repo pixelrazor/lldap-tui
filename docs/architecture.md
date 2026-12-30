@@ -4,27 +4,29 @@
 
 ## Package Map
 
-Current starter layout (items marked *planned* land in Phase 1 PRs #2–#4):
+Current layout:
 
 ```text
 cmd/lldap-tui/            # Thin CLI entrypoint (flags, logging setup, program boot)
 internal/
   config/                 # Persistent JSON config, defaults, env overrides
-  logging/                # (planned PR #2) charm.land/log/v2 setup (stderr CLI / file TUI sink)
-  session/                # (planned PR #3) Refresh token store (keyring + opt-in 0600 file / none)
+  logging/                # charm.land/log/v2 setup (stderr CLI / file TUI sink)
+  session/                # Refresh token store (keyring + opt-in 0600 file / none)
   lldap/                  # Pure-stdlib HTTP/GraphQL client matching LLDAP schema.graphql
-    opaque/               # (planned Phase 3) Self-contained opaque-ke 0.7 client for HTTP passwords
+    opaque/               # Self-contained opaque-ke 0.7 client for HTTP passwords & OPAQUE login
   theme/                  # Semantic Palette, presets, JSON loader, Lip Gloss v2 Styles
-  tui/
+  tui/                    # Bubble Tea v2 UI — see internal/tui/README.md for component catalog
     app.go                # Root Bubble Tea v2 model & coordinator
+    crud_*.go             # Users, Groups/memberships, OPAQUE password & reset handlers
+    self_service.go       # Non-admin self-service policy & helpers
     keys.go               # Global KeyMap implementing bubbles/v2/help.KeyMap
-    messages.go           # (planned PR #4) Typed tea.Msg contracts across views & modals
-    layout/               # (planned PR #4) Rect hit-zone registry for mouse click/hover/drag
-    components/           # (planned PR #4) confirm, filter, themepicker, toast
-    views/                # (planned PR #4) login, users, groups, schema
+    messages.go           # Typed tea.Msg contracts across views & modals
+    layout/               # Rect hit-zone registry for mouse click/hover/drag
+    components/           # confirm, filter, form, multiselect, themepicker, toast
+    views/                # directory, login, users, groups, schema
 ```
 
-New to Bubble Tea or The Elm Architecture? Read [docs/bubbletea-and-elm.md](bubbletea-and-elm.md) first.
+New to Bubble Tea or The Elm Architecture? Read [docs/bubbletea-and-elm.md](bubbletea-and-elm.md) first. Looking for the per-component API, hit-zone IDs, and modal contract? See [`internal/tui/README.md`](../internal/tui/README.md).
 
 ## Auth & Session Lifecycle
 

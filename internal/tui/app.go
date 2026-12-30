@@ -332,9 +332,26 @@ func (m App) tryCachedRefreshCmd() tea.Cmd {
 func (m App) fetchDataCmd() tea.Cmd {
 	client := m.opts.Client
 	timeout := m.requestTimeout()
+	selfService := m.isSelfService()
+	selfID := m.effectiveUserID()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
+
+		if selfService && selfID != "" {
+			u, err := client.GetUser(ctx, selfID)
+			if err != nil {
+				return DataLoadedMsg{Err: err}
+			}
+			var users []lldap.User
+			if u != nil {
+				users = []lldap.User{*u}
+			}
+			return DataLoadedMsg{
+				Users:  users,
+				Groups: selfServiceGroups(u),
+			}
+		}
 
 		u, err := client.ListUsers(ctx)
 		if err != nil {
@@ -556,8 +573,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case directory.ActivateMsg:
 		switch m.activeTab {
 		case TabUsers:
+			if ok, reason := m.canEditUser(msg.Item.ID); !ok {
+				return m, tea.Batch(toastCmd, m.toast.Show(reason, toast.KindWarn, defaultToastWindow))
+			}
 			return m, tea.Batch(toastCmd, m.openEditUserForm(msg.Item.ID))
 		case TabGroups:
+			if ok, reason := m.canManageDirectory(); !ok {
+				return m, tea.Batch(toastCmd, m.toast.Show(reason, toast.KindWarn, defaultToastWindow))
+			}
 			if gid, err := strconv.Atoi(msg.Item.ID); err == nil {
 				return m, tea.Batch(toastCmd, m.openEditGroupForm(gid))
 			}
@@ -802,6 +825,9 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.activeTab = TabSchema
 		return m, nil
 	case key.Matches(msg, m.keys.Create):
+		if ok, reason := m.canManageDirectory(); !ok {
+			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+		}
 		switch m.activeTab {
 		case TabUsers:
 			return m, m.openCreateUserForm()
@@ -813,9 +839,15 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch m.activeTab {
 		case TabUsers:
 			if item, ok := m.usersView.Selected(); ok {
+				if allowed, reason := m.canEditUser(item.ID); !allowed {
+					return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+				}
 				return m, m.openEditUserForm(item.ID)
 			}
 		case TabGroups:
+			if ok, reason := m.canManageDirectory(); !ok {
+				return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+			}
 			if item, ok := m.groupsView.Selected(); ok {
 				if gid, err := strconv.Atoi(item.ID); err == nil {
 					return m, m.openEditGroupForm(gid)
@@ -824,6 +856,9 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.Delete):
+		if ok, reason := m.canManageDirectory(); !ok {
+			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+		}
 		switch m.activeTab {
 		case TabUsers:
 			m.openDeleteUserConfirm()
@@ -832,6 +867,9 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.Members):
+		if ok, reason := m.canManageDirectory(); !ok {
+			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
+		}
 		switch m.activeTab {
 		case TabUsers:
 			return m, m.openUserMembershipsModal()
@@ -964,6 +1002,8 @@ func (m App) renderHeader(width int) string {
 			label = m.currentUser
 			if m.claims.IsAdmin() {
 				label += " ★"
+			} else if m.isSelfService() {
+				label += " (self)"
 			}
 		}
 		authBadge = m.styles.BadgeOK.Render(label)
