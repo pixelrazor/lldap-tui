@@ -41,16 +41,22 @@ func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
 		rawURL = m.currentURL
 	}
 	if rawURL == "" {
+		m.loginView.SetNotice("Enter a server URL first to reset your password.", true)
 		return m.toast.Show("Enter a server URL first to reset your password", toast.KindWarn, defaultToastWindow)
 	}
 	normalizedURL, err := lldap.ValidateBaseURL(rawURL)
 	if err != nil {
+		m.loginView.SetError(err.Error())
 		return m.toast.Show(err.Error(), toast.KindError, defaultToastWindow)
 	}
 	m.loginView.SetResetBusy(true)
 	timeout := m.requestTimeout()
 	username := strings.TrimSpace(msg.Username)
+	logger := m.opts.Logger
 	return func() tea.Msg {
+		if logger != nil {
+			logger.Debug("checking server password reset settings", "url", normalizedURL)
+		}
 		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()

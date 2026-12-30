@@ -205,13 +205,25 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			}
 			return m, nil
 		case "j", "down":
-			if m.focus == focusList {
-				m.moveCursor(1)
+			switch m.focus {
+			case focusList:
+				if len(m.options) == 0 || m.cursor >= len(m.options)-1 {
+					m.focus = focusCancel
+				} else {
+					m.moveCursor(1)
+				}
+			case focusCancel:
+				m.focus = focusApply
 			}
 			return m, nil
 		case "k", "up":
-			if m.focus == focusList {
+			switch m.focus {
+			case focusList:
 				m.moveCursor(-1)
+			case focusCancel, focusApply:
+				if len(m.options) > 0 {
+					m.focus = focusList
+				}
 			}
 			return m, nil
 		case " ", "space":

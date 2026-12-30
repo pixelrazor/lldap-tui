@@ -86,6 +86,8 @@ type Model struct {
 	busy        bool
 	resetBusy   bool
 	errMsg      string
+	noticeMsg   string
+	noticeWarn  bool
 
 	timeout       time.Duration
 	storagePolicy session.Policy
@@ -159,6 +161,16 @@ func (m *Model) SetStyles(styles theme.Styles) {
 // SetError displays an inline error message on the login form.
 func (m *Model) SetError(msg string) {
 	m.errMsg = msg
+	m.noticeMsg = ""
+	m.busy = false
+	m.resetBusy = false
+}
+
+// SetNotice displays an inline informational or warning notice on the login form.
+func (m *Model) SetNotice(msg string, warn bool) {
+	m.noticeMsg = msg
+	m.noticeWarn = warn
+	m.errMsg = ""
 	m.busy = false
 	m.resetBusy = false
 }
@@ -166,6 +178,10 @@ func (m *Model) SetError(msg string) {
 // SetResetBusy toggles the busy indicator on the Reset Password button.
 func (m *Model) SetResetBusy(busy bool) {
 	m.resetBusy = busy
+	if busy {
+		m.errMsg = ""
+		m.noticeMsg = ""
+	}
 }
 
 // SetStorageInfo updates the displayed session storage policy and optional hint.
@@ -292,6 +308,7 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			m.passInput.SetValue("")
 			return m, func() tea.Msg { return DemoMsg{} }
 		case "login.reset":
+			_ = m.setFocus(fieldReset)
 			m.passInput.SetValue("")
 			url := strings.TrimSpace(m.urlInput.Value())
 			user := strings.TrimSpace(m.userInput.Value())
@@ -378,6 +395,7 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 }
 
 func (m Model) submit() (Model, tea.Cmd) {
+	m.noticeMsg = ""
 	url := strings.TrimSpace(m.urlInput.Value())
 	username := strings.TrimSpace(m.userInput.Value())
 	password := m.passInput.Value()
@@ -570,6 +588,14 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	if m.errMsg != "" {
 		addBlank()
 		addControl("", m.styles.BadgeErr.Render("ERROR")+" "+m.styles.DetailValue.Render(m.errMsg))
+	}
+	if m.noticeMsg != "" {
+		addBlank()
+		badge := m.styles.BadgeOK.Render("OK")
+		if m.noticeWarn {
+			badge = m.styles.BadgeWarn.Render("NOTICE")
+		}
+		addControl("", badge+" "+m.styles.DetailValue.Render(m.noticeMsg))
 	}
 	addBlank()
 	btnY := relY

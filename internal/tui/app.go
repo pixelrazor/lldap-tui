@@ -289,6 +289,9 @@ func (m *App) persistTheme(name string) {
 }
 
 func (m *App) activeView() *directory.Model {
+	if !m.isAdmin() {
+		return &m.usersView
+	}
 	switch m.activeTab {
 	case TabGroups:
 		return &m.groupsView
@@ -506,6 +509,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.claims = parsed
 			m.currentUser = parsed.User
 		}
+		if !m.isAdmin() {
+			m.activeTab = TabUsers
+		}
 		m.statusMsg = "Restored session for " + m.currentUser
 		return m, tea.Batch(toastCmd, m.fetchDataCmd())
 
@@ -521,6 +527,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.claims = lldap.JWTClaims{}
 		if parsed, err := lldap.ParseJWTClaims(msg.Tokens.Token); err == nil {
 			m.claims = parsed
+		}
+		if !m.isAdmin() {
+			m.activeTab = TabUsers
 		}
 		var cmds []tea.Cmd
 		if toastCmd != nil {
@@ -561,10 +570,20 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, toastCmd
 		}
 		if msg.err != nil {
-			return m, tea.Batch(toastCmd, m.toast.Show("Could not check server settings: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("failed to fetch server settings", "url", msg.url, "err", msg.err)
+			}
+			errText := "Could not check server settings: " + msg.err.Error()
+			m.loginView.SetError(errText)
+			return m, tea.Batch(toastCmd, m.toast.Show(errText, toast.KindError, defaultToastWindow))
 		}
 		if !msg.enabled {
-			return m, tea.Batch(toastCmd, m.toast.Show("Password reset is not enabled on this server", toast.KindWarn, defaultToastWindow))
+			if m.opts.Logger != nil {
+				m.opts.Logger.Info("password reset disabled on server", "url", msg.url)
+			}
+			notice := "Password reset is not enabled on this server (SMTP not configured in LLDAP)."
+			m.loginView.SetNotice(notice, true)
+			return m, tea.Batch(toastCmd, m.toast.Show(notice, toast.KindWarn, defaultToastWindow))
 		}
 		return m, tea.Batch(toastCmd, m.openResetStep1Form(msg.url, msg.username))
 
@@ -583,15 +602,19 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.opts.Logger != nil {
 				m.opts.Logger.Warn("password reset request failed", "err", msg.err)
 			}
+			m.loginView.SetError("Could not send reset email. Please try again later.")
 			return m, tea.Batch(toastCmd, m.toast.Show("Could not send reset email. Please try again later.", toast.KindError, defaultToastWindow))
 		}
 		return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url, ""))
 
 	case resetDoneMsg:
 		if msg.err != nil {
-			return m, tea.Batch(toastCmd, m.toast.Show("Password reset failed: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+			errText := "Password reset failed: " + msg.err.Error()
+			m.loginView.SetError(errText)
+			return m, tea.Batch(toastCmd, m.toast.Show(errText, toast.KindError, defaultToastWindow))
 		}
 		m.statusMsg = "Password reset complete for " + msg.userID
+		m.loginView.SetNotice(m.statusMsg, false)
 		return m, tea.Batch(toastCmd, m.toast.Show(m.statusMsg, toast.KindInfo, defaultToastWindow))
 
 	case logoutDoneMsg:
@@ -747,7 +770,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rawSchema = msg.Schema
 		m.errMsg = ""
 		m.refreshViewItems()
-		m.statusMsg = fmt.Sprintf("Loaded %d users, %d groups", len(m.rawUsers), len(m.rawGroups))
+		if m.isSelfService() {
+			m.statusMsg = "Loaded profile for " + m.effectiveUserID()
+		} else {
+			m.statusMsg = fmt.Sprintf("Loaded %d users, %d groups", len(m.rawUsers), len(m.rawGroups))
+		}
 		return m, toastCmd
 
 	case tea.MouseMotionMsg:
@@ -924,18 +951,33 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Filter):
 		return m, m.filter.Activate()
 	case key.Matches(msg, m.keys.NextTab):
+		if !m.isAdmin() {
+			return m, nil
+		}
 		m.activeTab = (m.activeTab + 1) % tabCount
 		return m, nil
 	case key.Matches(msg, m.keys.PrevTab):
+		if !m.isAdmin() {
+			return m, nil
+		}
 		m.activeTab = (m.activeTab - 1 + tabCount) % tabCount
 		return m, nil
 	case key.Matches(msg, m.keys.TabUsers):
+		if !m.isAdmin() {
+			return m, nil
+		}
 		m.activeTab = TabUsers
 		return m, nil
 	case key.Matches(msg, m.keys.TabGroups):
+		if !m.isAdmin() {
+			return m, nil
+		}
 		m.activeTab = TabGroups
 		return m, nil
 	case key.Matches(msg, m.keys.TabSchema):
+		if !m.isAdmin() {
+			return m, nil
+		}
 		m.activeTab = TabSchema
 		return m, nil
 	case key.Matches(msg, m.keys.Create):
@@ -1046,30 +1088,34 @@ func (m App) View() tea.View {
 	var screen string
 	if m.mode == modeLogin {
 		header := m.renderHeader(w)
+		footer := m.renderLoginFooter(w)
 		headerH := lipgloss.Height(header)
-		bodyH := max(h-headerH, 10)
+		footerH := lipgloss.Height(footer)
+		bodyH := max(h-headerH-footerH, 10)
 		body := m.loginView.View(w, bodyH, headerH, m.zones)
-		screen = lipgloss.JoinVertical(lipgloss.Left, header, body)
+		screen = lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 	} else {
 		header := m.renderHeader(w)
-		tabBar := m.renderTabBar(w)
 		footer := m.renderFooter(w)
-		originY := lipgloss.Height(header) + lipgloss.Height(tabBar)
+		originY := lipgloss.Height(header)
+		parts := []string{header}
+		if m.isAdmin() {
+			tabBar := m.renderTabBar(w)
+			originY += lipgloss.Height(tabBar)
+			parts = append(parts, tabBar)
+		}
 
 		var filterBar string
 		if m.filter.Active() || m.filter.Value() != "" {
 			filterBar = m.filter.View()
 			originY += lipgloss.Height(filterBar)
+			parts = append(parts, filterBar)
 		}
 
 		bodyH := max(h-originY-lipgloss.Height(footer), 5)
 		divHovered := m.hoveredZone == "pane.divider" || m.draggingDivider
 		body := m.activeView().View(w, bodyH, originY, m.splitRatio, divHovered, m.zones)
 
-		parts := []string{header, tabBar}
-		if filterBar != "" {
-			parts = append(parts, filterBar)
-		}
 		parts = append(parts, body, footer)
 		screen = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
@@ -1160,6 +1206,14 @@ func (m App) renderTabBar(width int) string {
 	return m.styles.TabBar.Width(width).Render(lipgloss.JoinHorizontal(lipgloss.Left, rendered...))
 }
 
+func (m App) renderLoginFooter(width int) string {
+	status := m.statusMsg
+	if m.toast.Active() {
+		status = m.toast.View()
+	}
+	return m.styles.StatusBar.Width(width).Render(status)
+}
+
 func (m App) renderFooter(width int) string {
 	status := m.statusMsg
 	if m.toast.Active() {
@@ -1168,6 +1222,6 @@ func (m App) renderFooter(width int) string {
 		status = m.styles.BadgeErr.Render("ERROR") + " " + m.errMsg
 	}
 	statusLine := m.styles.StatusBar.Width(width).Render(status)
-	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin())))
+	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin(), m.isSelfService())))
 	return lipgloss.JoinVertical(lipgloss.Left, statusLine, helpLine)
 }
