@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -511,5 +513,59 @@ func TestValidateAttributeName(t *testing.T) {
 		if err := ValidateAttributeName(name); err == nil {
 			t.Errorf("ValidateAttributeName(%q) expected error, got nil", name)
 		}
+	}
+}
+
+func TestDoGraphQLSerializesConcurrent401Refresh(t *testing.T) {
+	const workers = 5
+	var refreshCalls atomic.Int32
+	var expiredSeen atomic.Int32
+	release := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/auth/refresh" {
+			refreshCalls.Add(1)
+			time.Sleep(25 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"token":"jwt-fresh","refreshToken":"rt-fresh"}`))
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer jwt-expired" {
+			// Wait until all workers have hit the server with the expired token.
+			if expiredSeen.Add(1) == workers {
+				close(release)
+			}
+			<-release
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer jwt-fresh" {
+			http.Error(w, "unexpected token", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"apiVersion":"1"}}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, WithToken("jwt-expired"), WithRefreshToken("rt-old"))
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := client.APIVersion(context.Background())
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("expected concurrent APIVersion call to succeed after single refresh, got %v", err)
+		}
+	}
+	if got := refreshCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 /auth/refresh call, got %d", got)
 	}
 }

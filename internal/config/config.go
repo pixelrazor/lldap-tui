@@ -261,33 +261,58 @@ func PasswordFromEnv() string {
 	return os.Getenv("LLDAP_TUI_PASSWORD")
 }
 
-// Save writes cfg as indented JSON to path, creating parent directories with 0700
-// permissions and the config file with 0600 permissions.
-func Save(path string, cfg Config) error {
-	if path == "" {
-		return errors.New("config path must not be empty")
-	}
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config dir %q: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".lldap-tui-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config file in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp config %q: %w", tmpPath, err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp config %q: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp config %q: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("replace config %q: %w", path, err)
+	}
+	cleanup = false
+	return nil
+}
+
+// Save writes cfg atomically as indented JSON to path, creating parent
+// directories with 0700 permissions and the config file with 0600 permissions.
+func Save(path string, cfg Config) error {
+	if path == "" {
+		return errors.New("config path must not be empty")
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return fmt.Errorf("write config %q: %w", path, err)
-	}
-	return nil
+	return writeFileAtomic(path, data, 0o600)
 }
 
-// SaveConnection persists url and username to path via [Save].
-// If path already exists and loads cleanly, its existing fields are preserved
-// so transient CLI flag overrides (such as --theme or --no-mouse) are not
-// written to disk. Otherwise fallback is used as the initial [Config].
-// When an active profile is selected, that profile entry is kept in sync.
-func SaveConnection(path string, fallback Config, url, username string) error {
+// Update reloads path (when it already exists and parses cleanly) so transient
+// CLI/env overrides in fallback are never written to disk, applies mutate, and
+// atomically writes the resulting [Config] back to path.
+func Update(path string, fallback Config, mutate func(*Config) error) error {
 	if path == "" {
 		return errors.New("config path must not be empty")
 	}
@@ -297,48 +322,51 @@ func SaveConnection(path string, fallback Config, url, username string) error {
 			toSave = onDisk
 		}
 	}
-	toSave.URL = url
-	toSave.Username = username
-	if toSave.ActiveProfile != "" && toSave.Profiles != nil {
-		if existing, ok := toSave.Profiles[toSave.ActiveProfile]; ok {
-			existing.URL = url
-			existing.Username = username
-			toSave.Profiles[toSave.ActiveProfile] = existing
-		}
-	}
-	return Save(path, toSave)
-}
-
-// SaveActiveProfile persists name as the active [Profile] in path via [Save].
-func SaveActiveProfile(path string, fallback Config, name string) error {
-	if path == "" {
-		return errors.New("config path must not be empty")
-	}
-	toSave := fallback
-	if _, err := os.Stat(path); err == nil {
-		if onDisk, loadErr := Load(path); loadErr == nil {
-			toSave = onDisk
-		}
-	}
-	if err := toSave.SelectProfile(name); err != nil {
+	if err := mutate(&toSave); err != nil {
 		return err
 	}
 	return Save(path, toSave)
 }
 
-// SaveTokenStorage persists tokenStorage and keyringPrompted to path via [Save],
+// SaveConnection persists url and username to path via [Update].
+// When an active profile is selected, that profile entry is kept in sync.
+func SaveConnection(path string, fallback Config, url, username string) error {
+	return Update(path, fallback, func(cfg *Config) error {
+		cfg.URL = url
+		cfg.Username = username
+		if cfg.ActiveProfile != "" && cfg.Profiles != nil {
+			if existing, ok := cfg.Profiles[cfg.ActiveProfile]; ok {
+				existing.URL = url
+				existing.Username = username
+				cfg.Profiles[cfg.ActiveProfile] = existing
+			}
+		}
+		return nil
+	})
+}
+
+// SaveActiveProfile persists name as the active [Profile] in path via [Update].
+func SaveActiveProfile(path string, fallback Config, name string) error {
+	return Update(path, fallback, func(cfg *Config) error {
+		return cfg.SelectProfile(name)
+	})
+}
+
+// SaveTheme persists themeName to path via [Update], preserving existing
+// on-disk preferences so transient CLI flags are not saved.
+func SaveTheme(path string, fallback Config, themeName string) error {
+	return Update(path, fallback, func(cfg *Config) error {
+		cfg.Theme = themeName
+		return nil
+	})
+}
+
+// SaveTokenStorage persists tokenStorage and keyringPrompted to path via [Update],
 // preserving existing on-disk preferences so transient CLI flags are not saved.
 func SaveTokenStorage(path string, fallback Config, tokenStorage string, keyringPrompted bool) error {
-	if path == "" {
-		return errors.New("config path must not be empty")
-	}
-	toSave := fallback
-	if _, err := os.Stat(path); err == nil {
-		if onDisk, loadErr := Load(path); loadErr == nil {
-			toSave = onDisk
-		}
-	}
-	toSave.TokenStorage = tokenStorage
-	toSave.KeyringPrompted = keyringPrompted
-	return Save(path, toSave)
+	return Update(path, fallback, func(cfg *Config) error {
+		cfg.TokenStorage = tokenStorage
+		cfg.KeyringPrompted = keyringPrompted
+		return nil
+	})
 }

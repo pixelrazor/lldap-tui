@@ -301,14 +301,18 @@ func TestLoginPersistsConnectionAndAutoLoginsOnRestart(t *testing.T) {
 	m, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = m.(App)
 
-	for _, msg := range collectMsgs(cmd) {
-		m, nextCmd := app.Update(msg)
-		app = m.(App)
-		for _, msg2 := range collectMsgs(nextCmd) {
-			m, _ = app.Update(msg2)
+	var drain func(tea.Cmd, int)
+	drain = func(c tea.Cmd, depth int) {
+		if depth <= 0 || c == nil {
+			return
+		}
+		for _, msg := range collectMsgs(c) {
+			m, nextCmd := app.Update(msg)
 			app = m.(App)
+			drain(nextCmd, depth-1)
 		}
 	}
+	drain(cmd, 3)
 	if app.mode != modeWorkspace || !app.connected {
 		t.Fatalf("expected first login to enter workspace, mode=%v connected=%v", app.mode, app.connected)
 	}
@@ -372,7 +376,7 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	})
 
 	// User A logs in with Remember: true.
-	m, _ := app.Update(login.SuccessMsg{
+	m, cmd := app.Update(login.SuccessMsg{
 		URL:      url,
 		Username: "alice",
 		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"alice","groups":["lldap_admin"]}`), RefreshToken: "rt-alice"},
@@ -380,13 +384,17 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 		Client:   lldap.NewClient(url),
 	})
 	app = m.(App)
+	for _, msg := range collectMsgs(cmd) {
+		m, _ = app.Update(msg)
+		app = m.(App)
+	}
 
 	if tok, err := fileStore.Get(context.Background(), url, "alice"); err != nil || tok != "rt-alice" {
 		t.Fatalf("expected alice token stored, got %q err=%v", tok, err)
 	}
 
 	// User B logs in with Remember: true -> replaces alice's saved session.
-	m, _ = app.Update(login.SuccessMsg{
+	m, cmd = app.Update(login.SuccessMsg{
 		URL:      url,
 		Username: "bob",
 		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob"},
@@ -394,6 +402,10 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 		Client:   lldap.NewClient(url),
 	})
 	app = m.(App)
+	for _, msg := range collectMsgs(cmd) {
+		m, _ = app.Update(msg)
+		app = m.(App)
+	}
 
 	if _, err := fileStore.Get(context.Background(), url, "alice"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("expected alice token removed after bob login, got err=%v", err)
@@ -410,16 +422,17 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	}
 
 	// User B logs in with Remember: false -> removes stored token while keeping URL/username in config.
-	m, cmd := app.Update(login.SuccessMsg{
+	m, cmd = app.Update(login.SuccessMsg{
 		URL:      url,
 		Username: "bob",
 		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob-2"},
 		Remember: false,
 		Client:   lldap.NewClient(url),
 	})
-	_ = m.(App)
+	app = m.(App)
 	for _, msg := range collectMsgs(cmd) {
-		_ = msg
+		m, _ = app.Update(msg)
+		app = m.(App)
 	}
 	if _, err := fileStore.Get(context.Background(), url, "bob"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("expected bob token removed when Remember is false, got err=%v", err)
@@ -480,8 +493,12 @@ func TestKeyringUnavailablePromptsOnceAndPersistsChoice(t *testing.T) {
 			}
 		}
 
-		m, _ := app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: true})
+		m, cmd := app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: true})
 		app = m.(App)
+		for _, msg := range collectMsgs(cmd) {
+			m, _ = app.Update(msg)
+			app = m.(App)
+		}
 		if app.opts.SessionStore.Policy() != session.PolicyFile {
 			t.Fatalf("expected PolicyFile after accepting, got %q", app.opts.SessionStore.Policy())
 		}
@@ -519,8 +536,12 @@ func TestKeyringUnavailablePromptsOnceAndPersistsChoice(t *testing.T) {
 			t.Fatal("expected keyring fallback prompt to open")
 		}
 
-		m, _ = app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: false})
+		m, cmd := app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: false})
 		app = m.(App)
+		for _, msg := range collectMsgs(cmd) {
+			m, _ = app.Update(msg)
+			app = m.(App)
+		}
 		if app.opts.SessionStore.Policy() != session.PolicyNone {
 			t.Fatalf("expected PolicyNone after declining, got %q", app.opts.SessionStore.Policy())
 		}
@@ -547,4 +568,50 @@ func TestKeyringUnavailablePromptsOnceAndPersistsChoice(t *testing.T) {
 			t.Fatal("expected prompt to remain closed after prior decline")
 		}
 	})
+}
+
+func TestPersistThemePreservesOnDiskOverrides(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	mouseOn := true
+	onDisk := config.Config{
+		URL:          "https://ldap.example.com",
+		Username:     "alice",
+		AuthMethod:   config.AuthMethodOpaque,
+		Theme:        "nord",
+		TokenStorage: "keyring",
+		Mouse:        &mouseOn,
+	}
+	if err := config.Save(cfgPath, onDisk); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	mouseOff := false
+	inMem := onDisk
+	inMem.URL = "http://cli-override.invalid"
+	inMem.Mouse = &mouseOff
+	app := NewApp(Options{
+		Config:     inMem,
+		ConfigPath: cfgPath,
+		Registry:   theme.NewRegistry(),
+		DemoMode:   true,
+	})
+
+	dracula, ok := app.opts.Registry.Get("dracula")
+	if !ok {
+		t.Fatal("expected dracula theme in registry")
+	}
+	m, cmd := app.Update(themepicker.SelectedMsg{Theme: dracula})
+	app = m.(App)
+	for _, msg := range collectMsgs(cmd) {
+		m, _ = app.Update(msg)
+		app = m.(App)
+	}
+
+	saved, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if saved.Theme != "dracula" || saved.URL != "https://ldap.example.com" || !saved.MouseEnabled() {
+		t.Fatalf("expected only theme updated on disk, got %+v", saved)
+	}
 }

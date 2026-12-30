@@ -106,9 +106,11 @@ func (m *App) switchProfile(name string) tea.Cmd {
 	if err := m.opts.Config.SelectProfile(name); err != nil {
 		return m.toast.Show(err.Error(), toast.KindWarn, defaultToastWindow)
 	}
+	var saveCmd tea.Cmd
 	if m.opts.ConfigPath != "" {
-		if err := config.SaveActiveProfile(m.opts.ConfigPath, m.opts.Config, name); err != nil && m.opts.Logger != nil {
-			m.opts.Logger.Warn("failed to persist active profile", "profile", name, "err", err)
+		path, fallback := m.opts.ConfigPath, m.opts.Config
+		saveCmd = func() tea.Msg {
+			return configPersistResultMsg{op: "active_profile", err: config.SaveActiveProfile(path, fallback, name)}
 		}
 	}
 
@@ -139,12 +141,12 @@ func (m *App) switchProfile(name string) tea.Cmd {
 	if m.currentURL != "" && m.currentUser != "" && m.opts.SessionStore.Policy() != session.PolicyNone {
 		m.pendingAuth = true
 		m.statusMsg = "Restoring saved session for " + m.currentUser + "..."
-		return tea.Batch(focusCmd, m.tryCachedRefreshCmd())
+		return tea.Batch(saveCmd, focusCmd, m.tryCachedRefreshCmd())
 	}
 
 	m.pendingAuth = false
 	m.statusMsg = "Switched to profile " + name
-	return tea.Batch(focusCmd, m.toast.Show("Profile: "+name, toast.KindInfo, defaultToastWindow))
+	return tea.Batch(saveCmd, focusCmd, m.toast.Show("Profile: "+name, toast.KindInfo, defaultToastWindow))
 }
 
 func (m *App) executePaletteCommand(id string) tea.Cmd {
@@ -253,9 +255,8 @@ func (m *App) executePaletteCommand(id string) tea.Cmd {
 	case "theme.cycle":
 		next := m.opts.Registry.Next(m.themeName)
 		m.applyTheme(next)
-		m.persistTheme(next.Name)
 		m.statusMsg = "Theme: " + next.DisplayName
-		return m.toast.Show("Theme: "+next.DisplayName, toast.KindInfo, defaultToastWindow)
+		return tea.Batch(m.persistTheme(next.Name), m.toast.Show("Theme: "+next.DisplayName, toast.KindInfo, defaultToastWindow))
 	case "logs.toggle":
 		m.logDrawer.Toggle()
 	case "logs.clear":

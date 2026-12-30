@@ -78,6 +78,13 @@ func TestFileStorePermissionsAndLifecycle(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("expected mode 0600, got %o", perm)
 	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "session.json" {
+		t.Fatalf("expected no leftover temp files, got %v", entries)
+	}
 	got, err := s.Get(ctx, "https://ldap.example.com", "alice")
 	if err != nil || got != "rt-file" {
 		t.Fatalf("Get mismatch: got (%q, %v)", got, err)

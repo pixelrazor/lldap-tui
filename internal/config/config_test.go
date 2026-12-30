@@ -421,3 +421,50 @@ func TestSaveTokenStorageAndKeyringPrompted(t *testing.T) {
 		t.Fatalf("expected SaveConnection to preserve token storage and keyring_prompted, got %+v", afterConn)
 	}
 }
+
+func TestSaveThemePreservesOnDiskOverridesAndIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	mouseOn := true
+	existing := Config{
+		URL:          "https://ldap.example.com",
+		Username:     "alice",
+		AuthMethod:   AuthMethodOpaque,
+		Theme:        "nord",
+		TokenStorage: "keyring",
+		Mouse:        &mouseOn,
+	}
+	if err := Save(path, existing); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	// Simulate transient CLI overrides in memory.
+	mouseOff := false
+	fallback := existing
+	fallback.URL = "http://override.invalid"
+	fallback.AuthMethod = AuthMethodSimple
+	fallback.Mouse = &mouseOff
+
+	if err := SaveTheme(path, fallback, "dracula"); err != nil {
+		t.Fatalf("SaveTheme failed: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got.Theme != "dracula" {
+		t.Fatalf("expected theme=dracula, got %q", got.Theme)
+	}
+	if got.URL != "https://ldap.example.com" || got.AuthMethod != AuthMethodOpaque || !got.MouseEnabled() {
+		t.Fatalf("expected on-disk fields preserved without transient overrides, got %+v", got)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config.json" {
+		t.Fatalf("expected no leftover temp files, got %v", entries)
+	}
+}

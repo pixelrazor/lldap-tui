@@ -62,6 +62,20 @@ type keyringProbeResultMsg struct {
 	err error
 }
 
+type configPersistResultMsg struct {
+	op  string
+	err error
+}
+
+type tokenPersistResultMsg struct {
+	url        string
+	user       string
+	token      string
+	client     *lldap.Client
+	err        error
+	sessionGen uint64
+}
+
 func (t Tab) String() string {
 	switch t {
 	case TabUsers:
@@ -312,24 +326,26 @@ func (m *App) applyTheme(t theme.Theme) {
 	m.filter.SetStyles(m.styles)
 }
 
-func (m *App) persistTheme(name string) {
+func (m *App) persistTheme(name string) tea.Cmd {
 	m.opts.Config.Theme = name
 	if m.opts.ConfigPath == "" {
-		return
+		return nil
 	}
-	if err := config.Save(m.opts.ConfigPath, m.opts.Config); err != nil && m.opts.Logger != nil {
-		m.opts.Logger.Warn("failed to persist theme", "err", err)
+	path, fallback := m.opts.ConfigPath, m.opts.Config
+	return func() tea.Msg {
+		return configPersistResultMsg{op: "theme", err: config.SaveTheme(path, fallback, name)}
 	}
 }
 
-func (m *App) persistConnection(url, username string) {
+func (m *App) persistConnection(url, username string) tea.Cmd {
 	m.opts.Config.URL = url
 	m.opts.Config.Username = username
 	if m.opts.ConfigPath == "" {
-		return
+		return nil
 	}
-	if err := config.SaveConnection(m.opts.ConfigPath, m.opts.Config, url, username); err != nil && m.opts.Logger != nil {
-		m.opts.Logger.Warn("failed to persist connection info", "err", err)
+	path, fallback := m.opts.ConfigPath, m.opts.Config
+	return func() tea.Msg {
+		return configPersistResultMsg{op: "connection", err: config.SaveConnection(path, fallback, url, username)}
 	}
 }
 
@@ -409,6 +425,7 @@ func (m *App) handleKeyringFallbackConfirm(useFile bool) tea.Cmd {
 	pendingURL, pendingUser, pendingToken := m.pendingTokenURL, m.pendingTokenUser, m.pendingRefreshToken
 	m.pendingTokenURL, m.pendingTokenUser, m.pendingRefreshToken = "", "", ""
 
+	var cmds []tea.Cmd
 	if useFile {
 		store, err := session.NewStore(session.PolicyFile, "")
 		if err != nil {
@@ -420,31 +437,49 @@ func (m *App) handleKeyringFallbackConfirm(useFile bool) tea.Cmd {
 		m.opts.SessionStore = store
 		m.opts.Config.TokenStorage = string(session.PolicyFile)
 		if m.opts.ConfigPath != "" {
-			if err := config.SaveTokenStorage(m.opts.ConfigPath, m.opts.Config, string(session.PolicyFile), true); err != nil && m.opts.Logger != nil {
-				m.opts.Logger.Warn("failed to persist token storage choice", "err", err)
-			}
+			path, fallback := m.opts.ConfigPath, m.opts.Config
+			cmds = append(cmds, func() tea.Msg {
+				return configPersistResultMsg{
+					op:  "token_storage",
+					err: config.SaveTokenStorage(path, fallback, string(session.PolicyFile), true),
+				}
+			})
 		}
 		m.loginView.SetStorageInfo(session.PolicyFile, "")
 		if pendingToken != "" && pendingURL != "" && pendingUser != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			if err := store.Set(ctx, pendingURL, pendingUser, pendingToken); err != nil && m.opts.Logger != nil {
-				m.opts.Logger.Warn("failed to persist pending refresh token", "err", err)
-			}
-			cancel()
-			m.attachTokenRefreshCallback(m.opts.Client, pendingURL, pendingUser)
+			client := m.opts.Client
+			gen := m.sessionGen
+			cmds = append(cmds, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				err := store.Set(ctx, pendingURL, pendingUser, pendingToken)
+				return tokenPersistResultMsg{
+					url:        pendingURL,
+					user:       pendingUser,
+					token:      pendingToken,
+					client:     client,
+					err:        err,
+					sessionGen: gen,
+				}
+			})
 		}
-		return m.toast.Show("Sessions will be saved to a private file", toast.KindInfo, defaultToastWindow)
+		cmds = append(cmds, m.toast.Show("Sessions will be saved to a private file", toast.KindInfo, defaultToastWindow))
+		return tea.Batch(cmds...)
 	}
 
 	m.opts.SessionStore = session.NewMemoryStore()
 	m.opts.Config.TokenStorage = string(session.PolicyNone)
 	if m.opts.ConfigPath != "" {
-		if err := config.SaveTokenStorage(m.opts.ConfigPath, m.opts.Config, string(session.PolicyNone), true); err != nil && m.opts.Logger != nil {
-			m.opts.Logger.Warn("failed to persist token storage choice", "err", err)
-		}
+		path, fallback := m.opts.ConfigPath, m.opts.Config
+		cmds = append(cmds, func() tea.Msg {
+			return configPersistResultMsg{
+				op:  "token_storage",
+				err: config.SaveTokenStorage(path, fallback, string(session.PolicyNone), true),
+			}
+		})
 	}
 	m.loginView.SetStorageInfo(session.PolicyNone, "")
-	return nil
+	return tea.Batch(cmds...)
 }
 
 func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
@@ -632,6 +667,32 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, toastCmd
 
+	case configPersistResultMsg:
+		if msg.err != nil && m.opts.Logger != nil {
+			m.opts.Logger.Warn("failed to persist config update", "op", msg.op, "err", msg.err)
+		}
+		return m, toastCmd
+
+	case tokenPersistResultMsg:
+		if msg.sessionGen != m.sessionGen {
+			return m, toastCmd
+		}
+		if msg.err == nil {
+			m.attachTokenRefreshCallback(msg.client, msg.url, msg.user)
+		} else if errors.Is(msg.err, session.ErrKeyringUnavailable) {
+			if m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
+				m.pendingTokenURL = msg.url
+				m.pendingTokenUser = msg.user
+				m.pendingRefreshToken = msg.token
+				m.openKeyringFallbackPrompt()
+			} else if m.opts.Logger != nil {
+				m.opts.Logger.Debug("keyring unavailable; session kept in memory")
+			}
+		} else if m.opts.Logger != nil {
+			m.opts.Logger.Warn("failed to store refresh token", "err", msg.err)
+		}
+		return m, toastCmd
+
 	case keyringProbeResultMsg:
 		if errors.Is(msg.err, session.ErrKeyringUnavailable) && m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
 			m.openKeyringFallbackPrompt()
@@ -698,34 +759,35 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.isAdmin() {
 			m.activeTab = TabUsers
 		}
-		m.persistConnection(msg.URL, msg.Username)
 		var cmds []tea.Cmd
 		if toastCmd != nil {
 			cmds = append(cmds, toastCmd)
 		}
+		if connCmd := m.persistConnection(msg.URL, msg.Username); connCmd != nil {
+			cmds = append(cmds, connCmd)
+		}
 		switch {
 		case msg.Remember && msg.Tokens.RefreshToken != "":
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			err := m.opts.SessionStore.Set(ctx, msg.URL, msg.Username, msg.Tokens.RefreshToken)
-			if err == nil {
-				if prevURL != "" && prevUser != "" && (prevURL != msg.URL || prevUser != msg.Username) {
-					_ = m.opts.SessionStore.Delete(ctx, prevURL, prevUser)
+			store := m.opts.SessionStore
+			url, user, token := msg.URL, msg.Username, msg.Tokens.RefreshToken
+			client := msg.Client
+			gen := m.sessionGen
+			cmds = append(cmds, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				err := store.Set(ctx, url, user, token)
+				if err == nil && prevURL != "" && prevUser != "" && (prevURL != url || prevUser != user) {
+					_ = store.Delete(ctx, prevURL, prevUser)
 				}
-				m.attachTokenRefreshCallback(msg.Client, msg.URL, msg.Username)
-			}
-			cancel()
-			if errors.Is(err, session.ErrKeyringUnavailable) {
-				if m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
-					m.pendingTokenURL = msg.URL
-					m.pendingTokenUser = msg.Username
-					m.pendingRefreshToken = msg.Tokens.RefreshToken
-					m.openKeyringFallbackPrompt()
-				} else if m.opts.Logger != nil {
-					m.opts.Logger.Debug("keyring unavailable; session kept in memory")
+				return tokenPersistResultMsg{
+					url:        url,
+					user:       user,
+					token:      token,
+					client:     client,
+					err:        err,
+					sessionGen: gen,
 				}
-			} else if err != nil && m.opts.Logger != nil {
-				m.opts.Logger.Warn("failed to store refresh token", "err", err)
-			}
+			})
 		case !msg.Remember && m.opts.SessionStore.Policy() != session.PolicyNone:
 			store := m.opts.SessionStore
 			url, user := msg.URL, msg.Username
@@ -859,9 +921,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case themepicker.SelectedMsg:
 		m.applyTheme(msg.Theme)
-		m.persistTheme(msg.Theme.Name)
 		m.statusMsg = "Theme set to " + msg.Theme.DisplayName
-		return m, tea.Batch(toastCmd, m.toast.Show("Theme: "+msg.Theme.DisplayName, toast.KindInfo, defaultToastWindow))
+		return m, tea.Batch(toastCmd, m.persistTheme(msg.Theme.Name), m.toast.Show("Theme: "+msg.Theme.DisplayName, toast.KindInfo, defaultToastWindow))
 
 	case themepicker.CancelledMsg:
 		if prev, ok := m.opts.Registry.Get(m.pickerSaved); ok {
@@ -1328,9 +1389,8 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.CycleTheme):
 		next := m.opts.Registry.Next(m.themeName)
 		m.applyTheme(next)
-		m.persistTheme(next.Name)
 		m.statusMsg = "Theme: " + next.DisplayName
-		return m, m.toast.Show("Theme: "+next.DisplayName, toast.KindInfo, defaultToastWindow)
+		return m, tea.Batch(m.persistTheme(next.Name), m.toast.Show("Theme: "+next.DisplayName, toast.KindInfo, defaultToastWindow))
 	case key.Matches(msg, m.keys.ThemePicker):
 		m.openThemePicker()
 		return m, nil

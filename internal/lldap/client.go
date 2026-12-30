@@ -63,6 +63,7 @@ type Client struct {
 	httpClient       *http.Client
 	onTokenRefreshed func(AuthTokens)
 
+	refreshMu    sync.Mutex
 	mu           sync.RWMutex
 	token        string
 	refreshToken string
@@ -280,6 +281,16 @@ func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[stri
 	return c.doGraphQL(ctx, query, variables, out, true)
 }
 
+func (c *Client) refreshIfUnchanged(ctx context.Context, failedToken string) error {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if cur := c.Token(); cur != "" && cur != failedToken {
+		return nil
+	}
+	_, err := c.Refresh(ctx)
+	return err
+}
+
 func (c *Client) doGraphQL(ctx context.Context, query string, variables map[string]any, out any, allowRefresh bool) error {
 	reqBody := struct {
 		Query     string         `json:"query"`
@@ -299,8 +310,9 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		return fmt.Errorf("build graphql request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if token := c.Token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	usedToken := c.Token()
+	if usedToken != "" {
+		req.Header.Set("Authorization", "Bearer "+usedToken)
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -315,7 +327,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized && allowRefresh && c.RefreshToken() != "" {
-		if _, refreshErr := c.Refresh(ctx); refreshErr == nil {
+		if refreshErr := c.refreshIfUnchanged(ctx, usedToken); refreshErr == nil {
 			return c.doGraphQL(ctx, query, variables, out, false)
 		}
 	}
