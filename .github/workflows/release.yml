@@ -1,0 +1,72 @@
+name: Release
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+
+jobs:
+  release:
+    name: Build & Publish Linux Binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Determine release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9] ]]; then
+            echo "::error::Invalid release tag '${TAG}' (expected v* starting with a digit, e.g. v0.1.0)"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build static Linux binaries
+        env:
+          VERSION: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/lldap-tui-linux-amd64 ./cmd/lldap-tui
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+            go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/lldap-tui-linux-arm64 ./cmd/lldap-tui
+          (cd dist && sha256sum lldap-tui-linux-amd64 lldap-tui-linux-arm64 > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release create "${TAG}" \
+            dist/lldap-tui-linux-amd64 \
+            dist/lldap-tui-linux-arm64 \
+            dist/SHA256SUMS \
+            --target "${GITHUB_SHA}" \
+            --title "lldap-tui ${TAG}" \
+            --generate-notes
