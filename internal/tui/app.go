@@ -264,8 +264,13 @@ func (m *App) enterDemoMode() {
 
 func (m *App) refreshViewItems() {
 	q := m.filter.Value()
-	m.usersView.SetItems(users.BuildItems(m.rawUsers, q))
-	m.groupsView.SetItems(groups.BuildItems(m.rawGroups, q))
+	var userSchema, groupSchema *lldap.AttributeList
+	if m.rawSchema != nil {
+		userSchema = &m.rawSchema.UserSchema
+		groupSchema = &m.rawSchema.GroupSchema
+	}
+	m.usersView.SetItems(users.BuildItems(m.rawUsers, userSchema, q))
+	m.groupsView.SetItems(groups.BuildItems(m.rawGroups, groupSchema, q))
 	if m.isSelfService() {
 		m.schemaView.SetEmptyMessage("Schema inspection requires administrator privileges.")
 	} else {
@@ -457,6 +462,8 @@ func (m App) fetchDataCmd() tea.Cmd {
 			if err != nil {
 				return DataLoadedMsg{Err: err, sessionGen: gen}
 			}
+			// Non-fatal: older servers or restricted proxies may omit schema for regular users.
+			s, _ := client.GetSchema(ctx)
 			var users []lldap.User
 			if u != nil {
 				users = []lldap.User{*u}
@@ -464,6 +471,7 @@ func (m App) fetchDataCmd() tea.Cmd {
 			return DataLoadedMsg{
 				Users:      users,
 				Groups:     selfServiceGroups(u),
+				Schema:     s,
 				sessionGen: gen,
 			}
 		}

@@ -15,7 +15,7 @@ import (
 )
 
 func TestSelfServiceFetchLoadsOnlySelfAndGroups(t *testing.T) {
-	var sawUserQuery, sawAdminQuery bool
+	var sawUserQuery, sawSchemaQuery, sawAdminQuery bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Query string `json:"query"`
@@ -28,6 +28,9 @@ func TestSelfServiceFetchLoadsOnlySelfAndGroups(t *testing.T) {
 		case strings.Contains(req.Query, "user(userId:"):
 			sawUserQuery = true
 			_, _ = w.Write([]byte(`{"data":{"user":{"id":"bob","email":"bob@example.com","displayName":"Bob","groups":[{"id":2,"displayName":"developers"}]}}}`))
+		case strings.Contains(req.Query, "schema {"):
+			sawSchemaQuery = true
+			_, _ = w.Write([]byte(`{"data":{"schema":{"userSchema":{"attributes":[{"name":"bio","attributeType":"STRING","isList":false,"isVisible":true,"isEditable":true,"isHardcoded":false,"isReadonly":false}]},"groupSchema":{"attributes":[]}}}}`))
 		default:
 			sawAdminQuery = true
 			_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"permission denied"}]}`))
@@ -47,8 +50,11 @@ func TestSelfServiceFetchLoadsOnlySelfAndGroups(t *testing.T) {
 	if msg.Err != nil {
 		t.Fatalf("expected self-service fetchDataCmd to succeed, got %v", msg.Err)
 	}
-	if !sawUserQuery || sawAdminQuery {
-		t.Fatalf("expected only user(userId:) query, sawUser=%v sawAdmin=%v", sawUserQuery, sawAdminQuery)
+	if !sawUserQuery || !sawSchemaQuery || sawAdminQuery {
+		t.Fatalf("expected user(userId:) and schema queries only, sawUser=%v sawSchema=%v sawAdmin=%v", sawUserQuery, sawSchemaQuery, sawAdminQuery)
+	}
+	if msg.Schema == nil || len(msg.Schema.UserSchema.Attributes) != 1 || msg.Schema.UserSchema.Attributes[0].Name != "bio" {
+		t.Fatalf("expected self-service schema payload with bio attribute, got %+v", msg.Schema)
 	}
 	if len(msg.Users) != 1 || msg.Users[0].ID != "bob" || len(msg.Groups) != 1 || msg.Groups[0].DisplayName != "developers" {
 		t.Fatalf("unexpected self-service payload: users=%+v groups=%+v", msg.Users, msg.Groups)
@@ -121,4 +127,58 @@ func TestNonAdminHidesGroupsAndSchemaTabs(t *testing.T) {
 	if app.statusMsg != "Loaded profile for bob" {
 		t.Fatalf("expected profile status message, got %q", app.statusMsg)
 	}
+}
+
+func TestSelfServiceRespectsSchemaFlags(t *testing.T) {
+	app := NewApp(Options{Config: config.DefaultConfig(), Registry: theme.NewRegistry(), DemoMode: true})
+	app.connected = true
+	app.claims = lldap.JWTClaims{User: "bob"}
+	app.rawSchema = &lldap.Schema{
+		UserSchema: lldap.AttributeList{
+			Attributes: []lldap.AttributeSchema{
+				{Name: "mail", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: false, IsHardcoded: true},
+				{Name: "display_name", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: true, IsHardcoded: true},
+				{Name: "first_name", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: true, IsHardcoded: true},
+				{Name: "last_name", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: true, IsHardcoded: true},
+				{Name: "avatar", AttributeType: lldap.AttributeTypeJPEGPhoto, IsVisible: true, IsEditable: false, IsHardcoded: true},
+				{Name: "bio", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: true},
+				{Name: "secret_note", AttributeType: lldap.AttributeTypeString, IsVisible: false, IsEditable: true},
+				{Name: "badge_id", AttributeType: lldap.AttributeTypeString, IsVisible: true, IsEditable: false},
+				{Name: "synced_at", AttributeType: lldap.AttributeTypeDateTime, IsVisible: true, IsEditable: true, IsReadonly: true},
+			},
+		},
+	}
+
+	schemas := app.customUserAttrSchemas()
+	if len(schemas) != 1 || schemas[0].Name != "bio" {
+		t.Fatalf("expected only [bio] editable for self-service, got %+v", schemas)
+	}
+	if app.canEditUserAttr("mail") {
+		t.Fatal("expected mail not editable for self-service")
+	}
+	if !app.canEditUserAttr("display_name") {
+		t.Fatal("expected display_name editable for self-service")
+	}
+	if app.canEditUserAttr("avatar") {
+		t.Fatal("expected avatar not editable for self-service")
+	}
+
+	// Attributes form shows bio and omits Avatar Image Path.
+	_ = app.openUserAttributesForm("bob")
+	attrsView := app.form.View(100, 30, nil)
+	if !strings.Contains(attrsView, "bio") {
+		t.Fatalf("expected bio field in self-service attributes form, got:\n%s", attrsView)
+	}
+	if strings.Contains(attrsView, "Avatar Image Path") {
+		t.Fatalf("expected Avatar Image Path omitted when avatar is not editable, got:\n%s", attrsView)
+	}
+	app.form.Close()
+
+	// Edit User form marks mail read-only so typing does not alter bob's email.
+	_ = app.openEditUserForm("bob")
+	editView := app.form.View(100, 30, nil)
+	if !strings.Contains(editView, "Email (read-only)") {
+		t.Fatalf("expected read-only indicator for non-editable mail field, got:\n%s", editView)
+	}
+	app.form.Close()
 }

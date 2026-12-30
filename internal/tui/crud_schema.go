@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -81,8 +82,21 @@ func (m *App) findSchemaObjectClass(scope, name string) (lldap.ObjectClassInfo, 
 	return lldap.ObjectClassInfo{}, false
 }
 
+func validateCreateSchemaAttr(values map[string]string) error {
+	scope := values["scope"]
+	isVisible := values["is_visible"] == "true"
+	isEditable := values["is_editable"] == "true"
+	if scope == "group" && isEditable {
+		return errors.New("group attributes cannot be edited by regular users")
+	}
+	if isEditable && !isVisible {
+		return errors.New("editable attributes must also be visible to users")
+	}
+	return nil
+}
+
 func (m *App) openCreateSchemaAttrForm() tea.Cmd {
-	return m.form.Open(formSchemaAttrCreateID, "New Schema Attribute", "Create", []form.FieldSpec{
+	cmd := m.form.Open(formSchemaAttrCreateID, "New Schema Attribute", "Create", []form.FieldSpec{
 		{Key: "scope", Label: "Scope", Options: []string{"user", "group"}, Value: m.selectedSchemaScope()},
 		{Key: "name", Label: "Attribute Name", Placeholder: "department", Required: true, Validate: lldap.ValidateAttributeName},
 		{Key: "type", Label: "Attribute Type", Options: []string{
@@ -93,8 +107,10 @@ func (m *App) openCreateSchemaAttrForm() tea.Cmd {
 		}, Value: lldap.AttributeTypeString},
 		{Key: "is_list", Label: "Multi-value list", Checkbox: true, Value: "false"},
 		{Key: "is_visible", Label: "Visible to users", Checkbox: true, Value: "true"},
-		{Key: "is_editable", Label: "Editable by users", Checkbox: true, Value: "false"},
+		{Key: "is_editable", Label: "Editable by users (user scope only)", Checkbox: true, Value: "false"},
 	})
+	m.form.SetFormValidator(validateCreateSchemaAttr)
+	return cmd
 }
 
 func (m *App) openCreateSchemaClassForm() tea.Cmd {
@@ -146,12 +162,19 @@ func (m *App) handleSchemaFormSubmit(msg form.SubmitMsg) tea.Cmd {
 
 	switch msg.ID {
 	case formSchemaAttrCreateID:
+		if err := validateCreateSchemaAttr(msg.Values); err != nil {
+			return m.toast.Show(err.Error(), toast.KindError, defaultToastWindow)
+		}
+		isEditable := msg.Values["is_editable"] == "true"
+		if scope == "group" {
+			isEditable = false
+		}
 		input := lldap.AddAttributeInput{
 			Name:          name,
 			AttributeType: msg.Values["type"],
 			IsList:        msg.Values["is_list"] == "true",
 			IsVisible:     msg.Values["is_visible"] == "true",
-			IsEditable:    msg.Values["is_editable"] == "true",
+			IsEditable:    isEditable,
 		}
 		if m.isDemo() {
 			if m.rawSchema == nil {

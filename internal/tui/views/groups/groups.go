@@ -24,9 +24,43 @@ func isBuiltinGroupAttr(name string) bool {
 	}
 }
 
+func formatPhotoSummary(values []string) string {
+	count := 0
+	approxBytes := 0
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		count++
+		approxBytes += (len(v) * 3) / 4
+	}
+	if count == 0 {
+		return "—"
+	}
+	if count == 1 {
+		if approxBytes >= 1024 {
+			return fmt.Sprintf("Set (%d KB)", approxBytes/1024)
+		}
+		return fmt.Sprintf("Set (%d B)", approxBytes)
+	}
+	if approxBytes >= 1024 {
+		return fmt.Sprintf("%d images (%d KB total)", count, approxBytes/1024)
+	}
+	return fmt.Sprintf("%d images (%d B total)", count, approxBytes)
+}
+
 // BuildItems converts groups matching query into [directory.Item] rows.
-func BuildItems(groups []lldap.Group, query string) []directory.Item {
+// When groupSchema is non-nil, custom JPEG_PHOTO attributes are rendered as
+// compact size summaries rather than raw base64.
+func BuildItems(groups []lldap.Group, groupSchema *lldap.AttributeList, query string) []directory.Item {
 	q := strings.ToLower(strings.TrimSpace(query))
+	var schemaByName map[string]lldap.AttributeSchema
+	if groupSchema != nil {
+		schemaByName = make(map[string]lldap.AttributeSchema, len(groupSchema.Attributes))
+		for _, a := range groupSchema.Attributes {
+			schemaByName[a.Name] = a
+		}
+	}
 	items := make([]directory.Item, 0, len(groups))
 	for _, g := range groups {
 		if q != "" && !strings.Contains(strings.ToLower(g.DisplayName), q) {
@@ -56,6 +90,12 @@ func BuildItems(groups []lldap.Group, query string) []directory.Item {
 			)
 			for _, attr := range g.Attributes {
 				if isBuiltinGroupAttr(attr.Name) {
+					continue
+				}
+				isPhoto := (attr.Schema != nil && attr.Schema.AttributeType == lldap.AttributeTypeJPEGPhoto) ||
+					schemaByName[attr.Name].AttributeType == lldap.AttributeTypeJPEGPhoto
+				if isPhoto {
+					fields = append(fields, directory.Field{Key: attr.Name, Value: formatPhotoSummary(attr.Value)})
 					continue
 				}
 				val := "—"
