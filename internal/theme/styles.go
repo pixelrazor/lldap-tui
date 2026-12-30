@@ -141,8 +141,7 @@ func BuildStyles(t Theme) Styles {
 			Bold(true).
 			Padding(0, 1),
 		DetailKey: lipgloss.NewStyle().
-			Foreground(textMuted).
-			Width(14),
+			Foreground(textMuted),
 		DetailValue: lipgloss.NewStyle().
 			Foreground(text),
 		Muted: lipgloss.NewStyle().
