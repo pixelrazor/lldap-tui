@@ -34,8 +34,10 @@ func (m *App) findGroup(groupID int) (lldap.Group, bool) {
 }
 
 func (m *App) openCreateGroupForm() tea.Cmd {
-	return m.form.Open(formGroupCreateID, "New Group", "Create", []form.FieldSpec{
+	return m.openForm(formGroupCreateID, "New Group", "Create", []form.FieldSpec{
 		{Key: "display_name", Label: "Group Name", Placeholder: "engineering", Required: true},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleGroupFormSubmit(form.SubmitMsg{ID: formGroupCreateID, Values: vals})
 	})
 }
 
@@ -47,9 +49,12 @@ func (m *App) openEditGroupForm(groupID int) tea.Cmd {
 	if lldap.IsProtectedGroup(g.DisplayName) {
 		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be renamed", toast.KindWarn, defaultToastWindow)
 	}
-	return m.form.Open(formGroupEditPrefix+strconv.Itoa(g.ID), "Rename Group", "Save", []form.FieldSpec{
+	formID := formGroupEditPrefix + strconv.Itoa(g.ID)
+	return m.openForm(formID, "Rename Group", "Save", []form.FieldSpec{
 		{Key: "id", Label: "Group ID", Value: strconv.Itoa(g.ID), ReadOnly: true},
 		{Key: "display_name", Label: "Group Name", Value: g.DisplayName, Required: true},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleGroupFormSubmit(form.SubmitMsg{ID: formID, Values: vals})
 	})
 }
 
@@ -69,10 +74,17 @@ func (m *App) openDeleteGroupConfirm() tea.Cmd {
 	if lldap.IsProtectedGroup(g.DisplayName) {
 		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be deleted", toast.KindWarn, defaultToastWindow)
 	}
-	m.confirm.Open(
-		confirmGroupDelPrefix+strconv.Itoa(g.ID),
+	gid := g.ID
+	m.openConfirm(
+		confirmGroupDelPrefix+strconv.Itoa(gid),
 		"Delete group?",
 		fmt.Sprintf("Permanently delete group %q? This cannot be undone.", g.DisplayName),
+		func(a *App, confirmed bool) tea.Cmd {
+			if !confirmed {
+				return nil
+			}
+			return a.handleGroupDeleteConfirm(gid)
+		},
 	)
 	return nil
 }
@@ -103,7 +115,9 @@ func (m *App) openUserMembershipsModal() tea.Cmd {
 			Selected: memberOf[g.ID],
 		}
 	}
-	m.multi.Open(multiUserPrefix+u.ID, "Manage Groups", "User: "+u.ID, opts)
+	m.openMulti(multiUserPrefix+u.ID, "Manage Groups", "User: "+u.ID, opts, func(a *App, msg multiselect.SubmitMsg) tea.Cmd {
+		return a.handleMembershipSubmit(msg)
+	})
 	return nil
 }
 
@@ -133,7 +147,9 @@ func (m *App) openGroupMembersModal() tea.Cmd {
 			Selected: hasUser[u.ID],
 		}
 	}
-	m.multi.Open(multiGroupPrefix+strconv.Itoa(g.ID), "Manage Members", "Group: "+g.DisplayName, opts)
+	m.openMulti(multiGroupPrefix+strconv.Itoa(g.ID), "Manage Members", "Group: "+g.DisplayName, opts, func(a *App, msg multiselect.SubmitMsg) tea.Cmd {
+		return a.handleMembershipSubmit(msg)
+	})
 	return nil
 }
 

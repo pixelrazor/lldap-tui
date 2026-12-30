@@ -1,8 +1,6 @@
 package login
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -91,7 +89,7 @@ func TestLoginQuitControls(t *testing.T) {
 	}
 
 	// Clicking the Quit button emits QuitMsg even while busy.
-	m.busy = true
+	m.SetBusy(true)
 	zones := layout.NewRegistry()
 	_ = m.View(100, 32, 0, zones)
 	var qx, qy int
@@ -117,26 +115,13 @@ func TestLoginQuitControls(t *testing.T) {
 	}
 }
 
-func TestLoginDefaultsToOPAQUEAndHintsOnUnsupportedEndpoint(t *testing.T) {
-	statusCode := http.StatusNotFound
-	var sawOpaqueStart bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/auth/opaque/login/start" {
-			sawOpaqueStart = true
-			http.Error(w, "not found", statusCode)
-			return
-		}
-		t.Errorf("unexpected endpoint called: %s", r.URL.Path)
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-
+func TestLoginEmitsSubmitMsgWithDefaultOPAQUEAndNoCheckbox(t *testing.T) {
 	reg := theme.NewRegistry()
 	styles := theme.BuildStyles(reg.Resolve("auto", true))
 	m := New(Options{
-		URL:           srv.URL,
+		URL:           "https://ldap.example.com/",
 		Username:      "admin",
-		StoragePolicy: session.PolicyNone,
+		StoragePolicy: session.PolicyKeyring,
 		Styles:        styles,
 	})
 
@@ -153,51 +138,54 @@ func TestLoginDefaultsToOPAQUEAndHintsOnUnsupportedEndpoint(t *testing.T) {
 		}
 	}
 
-	// 404 on /auth/opaque/login/start appends --auth-method simple hint.
-	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
+	// Empty password fails validation inline without emitting SubmitMsg.
 	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
-	if cmd == nil {
-		t.Fatal("expected login command on enter")
+	if cmd != nil {
+		if _, ok := cmd().(SubmitMsg); ok {
+			t.Fatal("expected empty password not to emit SubmitMsg")
+		}
 	}
-	m, _ = m.Update(cmd(), nil)
-	if !sawOpaqueStart {
-		t.Fatal("expected default login to call /auth/opaque/login/start")
-	}
-	if !strings.Contains(m.errMsg, "--auth-method simple") {
-		t.Fatalf("expected 404 error to include --auth-method simple hint, got %q", m.errMsg)
+	if !strings.Contains(m.errMsg, "Password is required") {
+		t.Fatalf("expected password required error, got %q", m.errMsg)
 	}
 
-	// 401 on /auth/opaque/login/start must NOT suggest --auth-method simple.
-	statusCode = http.StatusUnauthorized
+	// Valid submit emits normalized SubmitMsg defaulting to OPAQUE and enters busy state.
 	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
 	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
 	if cmd == nil {
-		t.Fatal("expected login command on enter")
+		t.Fatal("expected SubmitMsg command on enter")
 	}
-	m, _ = m.Update(cmd(), nil)
-	if strings.Contains(m.errMsg, "--auth-method simple") {
-		t.Fatalf("expected 401 error not to include --auth-method simple hint, got %q", m.errMsg)
+	got, ok := cmd().(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", cmd())
+	}
+	if got.URL != "https://ldap.example.com" || got.Username != "admin" || got.Password != "p" {
+		t.Fatalf("unexpected SubmitMsg: %+v", got)
+	}
+	if got.AuthMethod != config.AuthMethodOpaque || !got.Remember {
+		t.Fatalf("expected opaque + remember=true, got %+v", got)
+	}
+	if !m.busy || !strings.Contains(m.View(100, 32, 0, nil), "Signing in...") {
+		t.Fatal("expected login view to render busy state after submit")
+	}
+
+	// SetBusy(false) clears busy indicator and SetBusy(true) clears stale errors.
+	m.SetError("boom")
+	m.SetBusy(true)
+	if m.errMsg != "" || !m.busy {
+		t.Fatalf("expected SetBusy(true) to clear errMsg and set busy, err=%q busy=%v", m.errMsg, m.busy)
+	}
+	m.SetBusy(false)
+	if m.busy {
+		t.Fatal("expected SetBusy(false) to clear busy")
 	}
 }
 
-func TestLoginSimpleAuthMethodFallback(t *testing.T) {
-	var sawSimple bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/auth/simple/login" {
-			sawSimple = true
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"token":"tok","refreshToken":"ref"}`))
-			return
-		}
-		t.Errorf("unexpected endpoint called: %s", r.URL.Path)
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-
+func TestLoginEmitsSimpleAuthMethodWhenConfigured(t *testing.T) {
 	reg := theme.NewRegistry()
 	styles := theme.BuildStyles(reg.Resolve("auto", true))
 	m := New(Options{
-		URL:           srv.URL,
+		URL:           "https://ldap.example.com",
 		Username:      "admin",
 		AuthMethod:    config.AuthMethodSimple,
 		StoragePolicy: session.PolicyNone,
@@ -205,19 +193,16 @@ func TestLoginSimpleAuthMethodFallback(t *testing.T) {
 	})
 
 	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
-	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
 	if cmd == nil {
-		t.Fatal("expected login command on enter")
+		t.Fatal("expected SubmitMsg command on enter")
 	}
-	_, nextCmd := m.Update(cmd(), nil)
-	if !sawSimple {
-		t.Fatal("expected simple auth method to call /auth/simple/login")
+	got, ok := cmd().(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", cmd())
 	}
-	if nextCmd == nil {
-		t.Fatal("expected SuccessMsg cmd on successful simple login")
-	}
-	if _, ok := nextCmd().(SuccessMsg); !ok {
-		t.Fatalf("expected SuccessMsg, got %T", nextCmd())
+	if got.AuthMethod != config.AuthMethodSimple || got.Remember {
+		t.Fatalf("expected simple + remember=false, got %+v", got)
 	}
 }
 

@@ -96,7 +96,7 @@ func validateCreateSchemaAttr(values map[string]string) error {
 }
 
 func (m *App) openCreateSchemaAttrForm() tea.Cmd {
-	cmd := m.form.Open(formSchemaAttrCreateID, "New Schema Attribute", "Create", []form.FieldSpec{
+	cmd := m.openForm(formSchemaAttrCreateID, "New Schema Attribute", "Create", []form.FieldSpec{
 		{Key: "scope", Label: "Scope", Options: []string{"user", "group"}, Value: m.selectedSchemaScope()},
 		{Key: "name", Label: "Attribute Name", Placeholder: "department", Required: true, Validate: lldap.ValidateAttributeName},
 		{Key: "type", Label: "Attribute Type", Options: []string{
@@ -108,15 +108,19 @@ func (m *App) openCreateSchemaAttrForm() tea.Cmd {
 		{Key: "is_list", Label: "Multi-value list", Checkbox: true, Value: "false"},
 		{Key: "is_visible", Label: "Visible to users", Checkbox: true, Value: "true"},
 		{Key: "is_editable", Label: "Editable by users (user scope only)", Checkbox: true, Value: "false"},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleSchemaFormSubmit(form.SubmitMsg{ID: formSchemaAttrCreateID, Values: vals})
 	})
 	m.form.SetFormValidator(validateCreateSchemaAttr)
 	return cmd
 }
 
 func (m *App) openCreateSchemaClassForm() tea.Cmd {
-	return m.form.Open(formSchemaClassCreateID, "New LDAP Object Class", "Add", []form.FieldSpec{
+	return m.openForm(formSchemaClassCreateID, "New LDAP Object Class", "Add", []form.FieldSpec{
 		{Key: "scope", Label: "Scope", Options: []string{"user", "group"}, Value: m.selectedSchemaScope()},
 		{Key: "name", Label: "Object Class Name", Placeholder: "posixAccount", Required: true, Validate: lldap.ValidateAttributeName},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleSchemaFormSubmit(form.SubmitMsg{ID: formSchemaClassCreateID, Values: vals})
 	})
 }
 
@@ -135,19 +139,33 @@ func (m *App) openDeleteSchemaItemConfirm() tea.Cmd {
 		if attr, found := m.findSchemaAttr(scope, name); found && (attr.IsHardcoded || attr.IsReadonly) {
 			return m.toast.Show(fmt.Sprintf("Built-in %s attribute %q cannot be deleted", scope, name), toast.KindWarn, defaultToastWindow)
 		}
-		m.confirm.Open(
-			confirmSchemaAttrDelPrefix+scope+":"+name,
+		confirmID := confirmSchemaAttrDelPrefix + scope + ":" + name
+		m.openConfirm(
+			confirmID,
 			"Delete attribute?",
 			fmt.Sprintf("Permanently remove %s attribute %q and all stored values?", scope, name),
+			func(a *App, confirmed bool) tea.Cmd {
+				if !confirmed {
+					return nil
+				}
+				return a.handleSchemaDeleteConfirm(confirmID)
+			},
 		)
 	case "class":
 		if oc, found := m.findSchemaObjectClass(scope, name); found && oc.IsHardcoded {
 			return m.toast.Show(fmt.Sprintf("Built-in %s object class %q cannot be removed", scope, name), toast.KindWarn, defaultToastWindow)
 		}
-		m.confirm.Open(
-			confirmSchemaClassDelPrefix+scope+":"+name,
+		confirmID := confirmSchemaClassDelPrefix + scope + ":" + name
+		m.openConfirm(
+			confirmID,
 			"Remove object class?",
 			fmt.Sprintf("Remove extra LDAP object class %q from %s schema?", name, scope),
+			func(a *App, confirmed bool) tea.Cmd {
+				if !confirmed {
+					return nil
+				}
+				return a.handleSchemaDeleteConfirm(confirmID)
+			},
 		)
 	}
 	return nil

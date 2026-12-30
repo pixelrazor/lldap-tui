@@ -3,17 +3,12 @@
 package login
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"charm.land/log/v2"
 
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
@@ -34,13 +29,13 @@ const (
 	fieldCount
 )
 
-// SuccessMsg is emitted after [lldap.Client.LoginOPAQUE] or [lldap.Client.Login] succeeds.
-type SuccessMsg struct {
-	URL      string
-	Username string
-	Tokens   lldap.AuthTokens
-	Remember bool
-	Client   *lldap.Client
+// SubmitMsg is emitted when the user submits valid login credentials.
+type SubmitMsg struct {
+	URL        string
+	Username   string
+	Password   string
+	AuthMethod string
+	Remember   bool
 }
 
 // DemoMsg is emitted when the user chooses to explore in demo mode.
@@ -55,26 +50,14 @@ type ResetRequestedMsg struct {
 	Username string
 }
 
-type loginResultMsg struct {
-	url        string
-	username   string
-	authMethod string
-	tokens     lldap.AuthTokens
-	remember   bool
-	client     *lldap.Client
-	err        error
-}
-
 // Options configures a new login [Model].
 type Options struct {
 	URL           string
 	Username      string
 	AuthMethod    string
-	Timeout       time.Duration
 	StoragePolicy session.Policy
 	StorageHint   string
 	Styles        theme.Styles
-	Logger        *log.Logger
 }
 
 // Model holds state for the interactive login view.
@@ -93,18 +76,13 @@ type Model struct {
 	noticeMsg  string
 	noticeWarn bool
 
-	timeout       time.Duration
 	storagePolicy session.Policy
 	storageHint   string
 	styles        theme.Styles
-	logger        *log.Logger
 }
 
 // New constructs a login [Model] pre-filled from opts.
 func New(opts Options) Model {
-	if opts.Timeout <= 0 {
-		opts.Timeout = 15 * time.Second
-	}
 	if opts.StoragePolicy == "" {
 		opts.StoragePolicy = session.PolicyKeyring
 	}
@@ -141,11 +119,9 @@ func New(opts Options) Model {
 		passInput:     passIn,
 		remember:      opts.StoragePolicy != session.PolicyNone,
 		authMethod:    authMethod,
-		timeout:       opts.Timeout,
 		storagePolicy: opts.StoragePolicy,
 		storageHint:   opts.StorageHint,
 		styles:        opts.Styles,
-		logger:        opts.Logger,
 	}
 
 	switch {
@@ -182,6 +158,16 @@ func (m *Model) SetNotice(msg string, warn bool) {
 	m.errMsg = ""
 	m.busy = false
 	m.resetBusy = false
+}
+
+// SetBusy toggles the busy indicator on the Sign In button and clears banners
+// when entering the busy state.
+func (m *Model) SetBusy(busy bool) {
+	m.busy = busy
+	if busy {
+		m.errMsg = ""
+		m.noticeMsg = ""
+	}
 }
 
 // SetResetBusy toggles the busy indicator on the Reset Password button.
@@ -271,43 +257,9 @@ func (m *Model) forwardToFocusedInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// Update handles keyboard, mouse, and login completion events.
+// Update handles keyboard and mouse events for the login form.
 func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case loginResultMsg:
-		m.busy = false
-		if msg.err != nil {
-			if m.logger != nil {
-				m.logger.Warn("login failed", "url", msg.url, "user", msg.username, "auth_method", msg.authMethod, "err", msg.err)
-			}
-			errText := msg.err.Error()
-			if msg.authMethod != config.AuthMethodSimple {
-				var statusErr *lldap.HTTPStatusError
-				if errors.As(msg.err, &statusErr) {
-					switch statusErr.StatusCode {
-					case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-						errText += " (if this server does not support OPAQUE, retry with --auth-method simple)"
-					}
-				}
-			}
-			m.errMsg = errText
-			return m, nil
-		}
-		if m.logger != nil {
-			m.logger.Info("login succeeded", "url", msg.url, "user", msg.username)
-		}
-		m.errMsg = ""
-		m.passInput.SetValue("")
-		return m, func() tea.Msg {
-			return SuccessMsg{
-				URL:      msg.url,
-				Username: msg.username,
-				Tokens:   msg.tokens,
-				Remember: msg.remember,
-				Client:   msg.client,
-			}
-		}
-
 	case tea.MouseMotionMsg:
 		if zones != nil {
 			if id, ok := zones.Hit(msg.X, msg.Y); ok {
@@ -467,33 +419,14 @@ func (m Model) submit() (Model, tea.Cmd) {
 	if authMethod == "" {
 		authMethod = config.AuthMethodOpaque
 	}
-	timeout := m.timeout
-	logger := m.logger
 
 	return m, func() tea.Msg {
-		if logger != nil {
-			logger.Debug("submitting login", "url", normalizedURL, "user", username, "auth_method", authMethod)
-		}
-		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		var (
-			tokens lldap.AuthTokens
-			err    error
-		)
-		if authMethod == config.AuthMethodSimple {
-			tokens, err = client.Login(ctx, username, password)
-		} else {
-			tokens, err = client.LoginOPAQUE(ctx, username, password)
-		}
-		return loginResultMsg{
-			url:        normalizedURL,
-			username:   username,
-			authMethod: authMethod,
-			tokens:     tokens,
-			remember:   remember,
-			client:     client,
-			err:        err,
+		return SubmitMsg{
+			URL:        normalizedURL,
+			Username:   username,
+			Password:   password,
+			AuthMethod: authMethod,
+			Remember:   remember,
 		}
 	}
 }

@@ -28,12 +28,14 @@ func validateUserID(s string) error {
 }
 
 func (m *App) openCreateUserForm() tea.Cmd {
-	return m.form.Open(formUserCreateID, "New User", "Create", []form.FieldSpec{
+	return m.openForm(formUserCreateID, "New User", "Create", []form.FieldSpec{
 		{Key: "id", Label: "Username", Placeholder: "jdoe", Required: true, Validate: validateUserID},
 		{Key: "email", Label: "Email", Placeholder: "jdoe@example.com", Required: true},
 		{Key: "display_name", Label: "Display Name", Placeholder: "Jane Doe"},
 		{Key: "first_name", Label: "First Name", Placeholder: "Jane"},
 		{Key: "last_name", Label: "Last Name", Placeholder: "Doe"},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleUserFormSubmit(form.SubmitMsg{ID: formUserCreateID, Values: vals})
 	})
 }
 
@@ -58,12 +60,14 @@ func (m *App) openEditUserForm(userID string) tea.Cmd {
 	if !canEmail && !canDisplay && !canFirst && !canLast {
 		return m.toast.Show("No profile fields are editable for this account", toast.KindInfo, defaultToastWindow)
 	}
-	return m.form.Open(formUserEditID, "Edit User", "Save", []form.FieldSpec{
+	return m.openForm(formUserEditID, "Edit User", "Save", []form.FieldSpec{
 		{Key: "id", Label: "Username", Value: u.ID, ReadOnly: true},
 		{Key: "email", Label: "Email", Value: u.Email, Required: canEmail, ReadOnly: !canEmail},
 		{Key: "display_name", Label: "Display Name", Value: u.DisplayName, ReadOnly: !canDisplay},
 		{Key: "first_name", Label: "First Name", Value: u.FirstName, ReadOnly: !canFirst},
 		{Key: "last_name", Label: "Last Name", Value: u.LastName, ReadOnly: !canLast},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleUserFormSubmit(form.SubmitMsg{ID: formUserEditID, Values: vals})
 	})
 }
 
@@ -72,10 +76,17 @@ func (m *App) openDeleteUserConfirm() {
 	if !ok {
 		return
 	}
-	m.confirm.Open(
-		confirmUserDelPrefix+item.ID,
+	userID := item.ID
+	m.openConfirm(
+		confirmUserDelPrefix+userID,
 		"Delete user?",
-		fmt.Sprintf("Permanently delete user %q? This cannot be undone.", item.ID),
+		fmt.Sprintf("Permanently delete user %q? This cannot be undone.", userID),
+		func(a *App, confirmed bool) tea.Cmd {
+			if !confirmed {
+				return nil
+			}
+			return a.handleUserDeleteConfirm(userID)
+		},
 	)
 }
 

@@ -233,7 +233,10 @@ func (m *App) openUserAttributesForm(userID string) tea.Cmd {
 		return m.toast.Show("No editable attributes available for this account", toast.KindInfo, defaultToastWindow)
 	}
 
-	return m.form.Open(formUserAttrsPrefix+userID, "Attributes & Avatar: "+userID, "Save", fields)
+	formID := formUserAttrsPrefix + userID
+	return m.openForm(formID, "Attributes & Avatar: "+userID, "Save", fields, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleAttributesFormSubmit(form.SubmitMsg{ID: formID, Values: vals})
+	})
 }
 
 func (m *App) openGroupAttributesForm(groupID int) tea.Cmd {
@@ -278,7 +281,10 @@ func (m *App) openGroupAttributesForm(groupID int) tea.Cmd {
 		}
 	}
 
-	return m.form.Open(fmt.Sprintf("%s%d", formGroupAttrsPrefix, groupID), "Attributes: "+g.DisplayName, "Save", fields)
+	formID := fmt.Sprintf("%s%d", formGroupAttrsPrefix, groupID)
+	return m.openForm(formID, "Attributes: "+g.DisplayName, "Save", fields, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleAttributesFormSubmit(form.SubmitMsg{ID: formID, Values: vals})
+	})
 }
 
 func diffCustomAttributes(schemas []lldap.AttributeSchema, existing map[string][]string, values map[string]string) (insert []lldap.AttributeValueInput, remove []string, err error) {
