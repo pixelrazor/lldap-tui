@@ -24,20 +24,43 @@ func isBuiltinUserAttr(name string) bool {
 	}
 }
 
-func formatAvatarSummary(values []string) string {
-	if len(values) == 0 || values[0] == "" {
+func formatPhotoSummary(values []string) string {
+	count := 0
+	approxBytes := 0
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		count++
+		approxBytes += (len(v) * 3) / 4
+	}
+	if count == 0 {
 		return "—"
 	}
-	approxBytes := (len(values[0]) * 3) / 4
-	if approxBytes >= 1024 {
-		return fmt.Sprintf("Set (%d KB)", approxBytes/1024)
+	if count == 1 {
+		if approxBytes >= 1024 {
+			return fmt.Sprintf("Set (%d KB)", approxBytes/1024)
+		}
+		return fmt.Sprintf("Set (%d B)", approxBytes)
 	}
-	return fmt.Sprintf("Set (%d B)", approxBytes)
+	if approxBytes >= 1024 {
+		return fmt.Sprintf("%d images (%d KB total)", count, approxBytes/1024)
+	}
+	return fmt.Sprintf("%d images (%d B total)", count, approxBytes)
 }
 
 // BuildItems converts users matching query into [directory.Item] rows.
-func BuildItems(users []lldap.User, query string) []directory.Item {
+// When userSchema is non-nil, custom JPEG_PHOTO attributes are rendered as
+// compact size summaries rather than raw base64.
+func BuildItems(users []lldap.User, userSchema *lldap.AttributeList, query string) []directory.Item {
 	q := strings.ToLower(strings.TrimSpace(query))
+	var schemaByName map[string]lldap.AttributeSchema
+	if userSchema != nil {
+		schemaByName = make(map[string]lldap.AttributeSchema, len(userSchema.Attributes))
+		for _, a := range userSchema.Attributes {
+			schemaByName[a.Name] = a
+		}
+	}
 	items := make([]directory.Item, 0, len(users))
 	for _, u := range users {
 		label := u.ID
@@ -72,7 +95,13 @@ func BuildItems(users []lldap.User, query string) []directory.Item {
 			}
 			if attr.Name == "avatar" {
 				hasAvatar = true
-				fields = append(fields, directory.Field{Key: "Avatar", Value: formatAvatarSummary(attr.Value)})
+				fields = append(fields, directory.Field{Key: "Avatar", Value: formatPhotoSummary(attr.Value)})
+				continue
+			}
+			isPhoto := (attr.Schema != nil && attr.Schema.AttributeType == lldap.AttributeTypeJPEGPhoto) ||
+				schemaByName[attr.Name].AttributeType == lldap.AttributeTypeJPEGPhoto
+			if isPhoto {
+				fields = append(fields, directory.Field{Key: attr.Name, Value: formatPhotoSummary(attr.Value)})
 				continue
 			}
 			val := "—"
@@ -82,7 +111,7 @@ func BuildItems(users []lldap.User, query string) []directory.Item {
 			fields = append(fields, directory.Field{Key: attr.Name, Value: val})
 		}
 		if !hasAvatar && u.Avatar != "" {
-			fields = append(fields, directory.Field{Key: "Avatar", Value: formatAvatarSummary([]string{u.Avatar})})
+			fields = append(fields, directory.Field{Key: "Avatar", Value: formatPhotoSummary([]string{u.Avatar})})
 		}
 		items = append(items, directory.Item{
 			ID:     u.ID,

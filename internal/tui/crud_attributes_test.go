@@ -15,6 +15,7 @@ import (
 
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
+	"github.com/pixelrazor/lldap-tui/internal/tui/views/groups"
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/users"
 )
 
@@ -210,7 +211,7 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 
 	// Users detail pane shows human-readable Avatar size, never raw base64.
 	var foundAlice bool
-	for _, it := range users.BuildItems(app.rawUsers, "") {
+	for _, it := range users.BuildItems(app.rawUsers, &app.rawSchema.UserSchema, "") {
 		if it.ID != "alice" {
 			continue
 		}
@@ -251,5 +252,113 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 	}
 	if _, exists := attrValuesMap(alice.Attributes)["department"]; exists {
 		t.Fatal("expected department attribute to be removed")
+	}
+}
+
+func TestCustomJPEGPhotoSummaryAndClearCheckbox(t *testing.T) {
+	app := newDemoApp()
+	jpgPath := writeTempJPEG(t)
+
+	app.rawSchema.UserSchema.Attributes = append(app.rawSchema.UserSchema.Attributes, lldap.AttributeSchema{
+		Name:          "badge_photo",
+		AttributeType: lldap.AttributeTypeJPEGPhoto,
+		IsVisible:     true,
+		IsEditable:    true,
+	})
+	app.rawSchema.GroupSchema.Attributes = append(app.rawSchema.GroupSchema.Attributes, lldap.AttributeSchema{
+		Name:          "logo",
+		AttributeType: lldap.AttributeTypeJPEGPhoto,
+		IsVisible:     true,
+		IsEditable:    false,
+	})
+
+	// Upload custom JPEG_PHOTO for user alice and group developers (ID 2).
+	m, _ := app.Update(form.SubmitMsg{
+		ID:     formUserAttrsPrefix + "alice",
+		Values: map[string]string{"attr.badge_photo": jpgPath},
+	})
+	app = m.(App)
+	m, _ = app.Update(form.SubmitMsg{
+		ID:     formGroupAttrsPrefix + "2",
+		Values: map[string]string{"attr.logo": jpgPath},
+	})
+	app = m.(App)
+
+	// Detail views summarize custom JPEG_PHOTO attributes and never dump raw base64.
+	alice, _ := app.findUser("alice")
+	rawUserPhoto := attrValuesMap(alice.Attributes)["badge_photo"][0]
+	var sawUserSummary bool
+	for _, it := range users.BuildItems(app.rawUsers, &app.rawSchema.UserSchema, "") {
+		if it.ID != "alice" {
+			continue
+		}
+		for _, f := range it.Fields {
+			if f.Key == "badge_photo" {
+				sawUserSummary = true
+				if !strings.HasPrefix(f.Value, "Set (") || strings.Contains(f.Value, rawUserPhoto) {
+					t.Fatalf("expected summarized badge_photo, got %q", f.Value)
+				}
+			}
+		}
+	}
+	if !sawUserSummary {
+		t.Fatal("expected badge_photo field in alice detail view")
+	}
+
+	devs, _ := app.findGroup(2)
+	rawGroupPhoto := attrValuesMap(devs.Attributes)["logo"][0]
+	var sawGroupSummary bool
+	for _, it := range groups.BuildItems(app.rawGroups, &app.rawSchema.GroupSchema, "") {
+		if it.ID != "2" {
+			continue
+		}
+		for _, f := range it.Fields {
+			if f.Key == "logo" {
+				sawGroupSummary = true
+				if !strings.HasPrefix(f.Value, "Set (") || strings.Contains(f.Value, rawGroupPhoto) {
+					t.Fatalf("expected summarized logo, got %q", f.Value)
+				}
+			}
+		}
+	}
+	if !sawGroupSummary {
+		t.Fatal("expected logo field in developers group detail view")
+	}
+
+	// Open user attributes form -> shows "Remove current badge_photo" checkbox.
+	_ = app.openUserAttributesForm("alice")
+	userFormView := app.form.View(100, 30, nil)
+	if !strings.Contains(userFormView, "Remove current badge_photo") {
+		t.Fatalf("expected user attributes form to show Remove current badge_photo checkbox, got:\n%s", userFormView)
+	}
+	app.form.Close()
+
+	// Open group attributes form -> shows "Remove current logo" checkbox.
+	_ = app.openGroupAttributesForm(2)
+	groupFormView := app.form.View(100, 30, nil)
+	if !strings.Contains(groupFormView, "Remove current logo") {
+		t.Fatalf("expected group attributes form to show Remove current logo checkbox, got:\n%s", groupFormView)
+	}
+	app.form.Close()
+
+	// Clear both custom JPEG_PHOTO attributes cleanly.
+	m, _ = app.Update(form.SubmitMsg{
+		ID:     formUserAttrsPrefix + "alice",
+		Values: map[string]string{"attr.badge_photo": "", "clear.badge_photo": "true"},
+	})
+	app = m.(App)
+	m, _ = app.Update(form.SubmitMsg{
+		ID:     formGroupAttrsPrefix + "2",
+		Values: map[string]string{"attr.logo": "", "clear.logo": "true"},
+	})
+	app = m.(App)
+
+	alice, _ = app.findUser("alice")
+	if _, exists := attrValuesMap(alice.Attributes)["badge_photo"]; exists {
+		t.Fatal("expected badge_photo attribute to be cleared")
+	}
+	devs, _ = app.findGroup(2)
+	if _, exists := attrValuesMap(devs.Attributes)["logo"]; exists {
+		t.Fatal("expected logo attribute to be cleared")
 	}
 }

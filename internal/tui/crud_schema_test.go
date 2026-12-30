@@ -143,3 +143,45 @@ func TestSchemaTabContextualHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaCreateAttrValidation(t *testing.T) {
+	invalidCases := []struct {
+		name   string
+		values map[string]string
+	}{
+		{
+			name:   "user editable without visible",
+			values: map[string]string{"scope": "user", "name": "hidden-edit", "type": lldap.AttributeTypeString, "is_visible": "false", "is_editable": "true"},
+		},
+		{
+			name:   "group editable",
+			values: map[string]string{"scope": "group", "name": "group-edit", "type": lldap.AttributeTypeString, "is_visible": "true", "is_editable": "true"},
+		},
+	}
+
+	app := newDemoApp()
+	app.activeTab = TabSchema
+	beforeUser := len(app.rawSchema.UserSchema.Attributes)
+	beforeGroup := len(app.rawSchema.GroupSchema.Attributes)
+
+	for _, tc := range invalidCases {
+		if err := validateCreateSchemaAttr(tc.values); err == nil {
+			t.Errorf("%s: expected validateCreateSchemaAttr to fail", tc.name)
+		}
+		m, _ := app.Update(form.SubmitMsg{ID: formSchemaAttrCreateID, Values: tc.values})
+		app = m.(App)
+	}
+	if len(app.rawSchema.UserSchema.Attributes) != beforeUser || len(app.rawSchema.GroupSchema.Attributes) != beforeGroup {
+		t.Fatalf("expected invalid schema attribute submissions not to mutate schema")
+	}
+
+	validCases := []map[string]string{
+		{"scope": "user", "is_visible": "true", "is_editable": "true"},
+		{"scope": "group", "is_visible": "true", "is_editable": "false"},
+	}
+	for _, vals := range validCases {
+		if err := validateCreateSchemaAttr(vals); err != nil {
+			t.Errorf("expected valid values %+v to pass, got %v", vals, err)
+		}
+	}
+}

@@ -39,7 +39,7 @@ const (
 
 func isManagedUserBuiltin(name string) bool {
 	switch name {
-	case "user_id", "mail", "display_name", "first_name", "last_name", "creation_date", "uuid", "avatar":
+	case "user_id", "mail", "display_name", "first_name", "last_name", "creation_date", "modified_date", "password_modified_date", "uuid", "avatar":
 		return true
 	default:
 		return false
@@ -197,17 +197,45 @@ func attrValuesMap(attrs []lldap.AttributeValue) map[string][]string {
 	return m
 }
 
+func hasNonEmptyValue(values []string) bool {
+	for _, v := range values {
+		if v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// canEditUserAttr reports whether the signed-in user may edit the named user
+// attribute according to LLDAP's schema rules:
+// (isAdmin || (isVisible && isEditable)) && !isReadonly.
+// If the schema has not been loaded or does not define name, it defaults to true
+// and relies on server-side enforcement.
+func (m *App) canEditUserAttr(name string) bool {
+	attr, ok := m.findSchemaAttr("user", name)
+	if !ok {
+		return true
+	}
+	if attr.IsReadonly {
+		return false
+	}
+	if m.isAdmin() {
+		return true
+	}
+	return attr.IsVisible && attr.IsEditable
+}
+
 func (m *App) customUserAttrSchemas() []lldap.AttributeSchema {
 	if m.rawSchema == nil {
 		return nil
 	}
-	selfService := m.isSelfService()
+	admin := m.isAdmin()
 	var out []lldap.AttributeSchema
 	for _, attr := range m.rawSchema.UserSchema.Attributes {
-		if isManagedUserBuiltin(attr.Name) || attr.IsReadonly || attr.IsHardcoded {
+		if isManagedUserBuiltin(attr.Name) || attr.IsReadonly {
 			continue
 		}
-		if selfService && !attr.IsEditable {
+		if !admin && (!attr.IsVisible || !attr.IsEditable) {
 			continue
 		}
 		out = append(out, attr)
@@ -221,7 +249,7 @@ func (m *App) customGroupAttrSchemas() []lldap.AttributeSchema {
 	}
 	var out []lldap.AttributeSchema
 	for _, attr := range m.rawSchema.GroupSchema.Attributes {
-		if isManagedGroupBuiltin(attr.Name) || attr.IsReadonly || attr.IsHardcoded {
+		if isManagedGroupBuiltin(attr.Name) || attr.IsReadonly {
 			continue
 		}
 		out = append(out, attr)
@@ -252,7 +280,7 @@ func (m *App) openUserAttributesForm(userID string) tea.Cmd {
 
 	existing := attrValuesMap(u.Attributes)
 	schemas := m.customUserAttrSchemas()
-	fields := make([]form.FieldSpec, 0, len(schemas)+2)
+	fields := make([]form.FieldSpec, 0, len(schemas)*2+2)
 
 	for _, attr := range schemas {
 		val := ""
@@ -270,27 +298,41 @@ func (m *App) openUserAttributesForm(userID string) tea.Cmd {
 				return err
 			},
 		})
+		if attr.AttributeType == lldap.AttributeTypeJPEGPhoto && hasNonEmptyValue(existing[attr.Name]) {
+			fields = append(fields, form.FieldSpec{
+				Key:      "clear." + attr.Name,
+				Label:    fmt.Sprintf("Remove current %s", attr.Name),
+				Checkbox: true,
+				Value:    "false",
+			})
+		}
 	}
 
-	fields = append(fields, form.FieldSpec{
-		Key:         "avatar_path",
-		Label:       "Avatar Image Path",
-		Placeholder: "/path/to/image (jpg/png/gif/webp, blank keeps)",
-		Validate: func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return nil
-			}
-			_, err := loadImageAsJPEGBase64(s)
-			return err
-		},
-	})
-	if m.userHasAvatar(u) {
+	if m.canEditUserAttr("avatar") {
 		fields = append(fields, form.FieldSpec{
-			Key:      "clear_avatar",
-			Label:    "Remove current avatar",
-			Checkbox: true,
-			Value:    "false",
+			Key:         "avatar_path",
+			Label:       "Avatar Image Path",
+			Placeholder: "/path/to/image (jpg/png/gif/webp, blank keeps)",
+			Validate: func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return nil
+				}
+				_, err := loadImageAsJPEGBase64(s)
+				return err
+			},
 		})
+		if m.userHasAvatar(u) {
+			fields = append(fields, form.FieldSpec{
+				Key:      "clear_avatar",
+				Label:    "Remove current avatar",
+				Checkbox: true,
+				Value:    "false",
+			})
+		}
+	}
+
+	if len(fields) == 0 {
+		return m.toast.Show("No editable attributes available for this account", toast.KindInfo, defaultToastWindow)
 	}
 
 	return m.form.Open(formUserAttrsPrefix+userID, "Attributes & Avatar: "+userID, "Save", fields)
@@ -311,7 +353,7 @@ func (m *App) openGroupAttributesForm(groupID int) tea.Cmd {
 	}
 
 	existing := attrValuesMap(g.Attributes)
-	fields := make([]form.FieldSpec, 0, len(schemas))
+	fields := make([]form.FieldSpec, 0, len(schemas)*2)
 	for _, attr := range schemas {
 		val := ""
 		if attr.AttributeType != lldap.AttributeTypeJPEGPhoto {
@@ -328,6 +370,14 @@ func (m *App) openGroupAttributesForm(groupID int) tea.Cmd {
 				return err
 			},
 		})
+		if attr.AttributeType == lldap.AttributeTypeJPEGPhoto && hasNonEmptyValue(existing[attr.Name]) {
+			fields = append(fields, form.FieldSpec{
+				Key:      "clear." + attr.Name,
+				Label:    fmt.Sprintf("Remove current %s", attr.Name),
+				Checkbox: true,
+				Value:    "false",
+			})
+		}
 	}
 
 	return m.form.Open(fmt.Sprintf("%s%d", formGroupAttrsPrefix, groupID), "Attributes: "+g.DisplayName, "Save", fields)
@@ -342,7 +392,11 @@ func diffCustomAttributes(schemas []lldap.AttributeSchema, existing map[string][
 		}
 		prev := existing[attr.Name]
 		if len(parsed) == 0 {
-			if attr.AttributeType != lldap.AttributeTypeJPEGPhoto && len(prev) > 0 {
+			if attr.AttributeType == lldap.AttributeTypeJPEGPhoto {
+				if values["clear."+attr.Name] == "true" && hasNonEmptyValue(prev) {
+					remove = append(remove, attr.Name)
+				}
+			} else if len(prev) > 0 {
 				remove = append(remove, attr.Name)
 			}
 			continue

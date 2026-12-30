@@ -53,12 +53,19 @@ func (m *App) openEditUserForm(userID string) tea.Cmd {
 	if !ok {
 		return m.toast.Show("User not found: "+userID, toast.KindWarn, defaultToastWindow)
 	}
+	canEmail := m.canEditUserAttr("mail")
+	canDisplay := m.canEditUserAttr("display_name")
+	canFirst := m.canEditUserAttr("first_name")
+	canLast := m.canEditUserAttr("last_name")
+	if !canEmail && !canDisplay && !canFirst && !canLast {
+		return m.toast.Show("No profile fields are editable for this account", toast.KindInfo, defaultToastWindow)
+	}
 	return m.form.Open(formUserEditID, "Edit User", "Save", []form.FieldSpec{
 		{Key: "id", Label: "Username", Value: u.ID, ReadOnly: true},
-		{Key: "email", Label: "Email", Value: u.Email, Required: true},
-		{Key: "display_name", Label: "Display Name", Value: u.DisplayName},
-		{Key: "first_name", Label: "First Name", Value: u.FirstName},
-		{Key: "last_name", Label: "Last Name", Value: u.LastName},
+		{Key: "email", Label: "Email", Value: u.Email, Required: canEmail, ReadOnly: !canEmail},
+		{Key: "display_name", Label: "Display Name", Value: u.DisplayName, ReadOnly: !canDisplay},
+		{Key: "first_name", Label: "First Name", Value: u.FirstName, ReadOnly: !canFirst},
+		{Key: "last_name", Label: "Last Name", Value: u.LastName, ReadOnly: !canLast},
 	})
 }
 
