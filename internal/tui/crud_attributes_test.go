@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pixelrazor/lldap-tui/internal/avatar"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/groups"
@@ -112,15 +113,15 @@ func TestParseAttributeInputValidation(t *testing.T) {
 	if err := os.WriteFile(badFile, []byte("hello world"), 0o600); err != nil {
 		t.Fatalf("write bad file: %v", err)
 	}
-	if _, err := loadImageAsJPEGBase64(badFile); err == nil {
-		t.Fatal("expected loadImageAsJPEGBase64 to reject non-image file")
+	if _, err := avatar.LoadJPEGBase64(badFile); err == nil {
+		t.Fatal("expected avatar.LoadJPEGBase64 to reject non-image file")
 	}
 }
 
 func TestAvatarAutoConvertFromPNGAndGIF(t *testing.T) {
 	// PNG with transparency converts to valid JPEG composited onto white.
 	pngPath := writeTempPNG(t)
-	b64, err := loadImageAsJPEGBase64(pngPath)
+	b64, err := avatar.LoadJPEGBase64(pngPath)
 	if err != nil {
 		t.Fatalf("expected PNG auto-conversion to succeed: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestAvatarAutoConvertFromPNGAndGIF(t *testing.T) {
 
 	// GIF converts to valid JPEG.
 	gifPath := writeTempGIF(t)
-	b64, err = loadImageAsJPEGBase64(gifPath)
+	b64, err = avatar.LoadJPEGBase64(gifPath)
 	if err != nil {
 		t.Fatalf("expected GIF auto-conversion to succeed: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestAvatarAutoConvertFromPNGAndGIF(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read original jpeg: %v", err)
 	}
-	b64, err = loadImageAsJPEGBase64(jpgPath)
+	b64, err = avatar.LoadJPEGBase64(jpgPath)
 	if err != nil {
 		t.Fatalf("expected JPEG passthrough to succeed: %v", err)
 	}

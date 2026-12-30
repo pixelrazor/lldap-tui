@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	_ "github.com/pixelrazor/lldap-tui/internal/avatar/codecs" // register BMP/TIFF/WebP avatar decoders
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/logging"
