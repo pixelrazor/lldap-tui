@@ -976,6 +976,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeLogin {
+			if msg.String() == "ctrl+p" {
+				return m, tea.Batch(toastCmd, m.openCommandPalette())
+			}
 			if msg.String() == "T" && !m.loginView.EditingText() {
 				m.openThemePicker()
 				return m, toastCmd

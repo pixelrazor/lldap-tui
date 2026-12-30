@@ -63,7 +63,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
-	if got != want {
+	if got.URL != want.URL || got.Username != want.Username || got.Theme != want.Theme || got.ThemesDir != want.ThemesDir || got.TimeoutSeconds != want.TimeoutSeconds || got.TokenStorage != want.TokenStorage {
 		t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v", got, want)
 	}
 }
@@ -217,5 +217,58 @@ func TestSaveConnectionPreservesExistingPreferences(t *testing.T) {
 	}
 	if got.Theme != "nord" || got.ThemesDir != "/opt/themes" || got.TimeoutSeconds != 30 || got.TokenStorage != "file" || !got.MouseEnabled() {
 		t.Fatalf("expected existing preferences to be preserved, got: %+v", got)
+	}
+}
+
+func TestProfilesLoadSelectAndSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{
+  "active_profile": "homelab",
+  "profiles": {
+    "work": {"url": "https://ldap.work.example", "username": "alice"},
+    "homelab": {"url": "http://localhost:17170", "username": "admin"}
+  },
+  "theme": "nord"
+}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.URL != "http://localhost:17170" || cfg.Username != "admin" {
+		t.Fatalf("expected active profile homelab applied, got url=%q user=%q", cfg.URL, cfg.Username)
+	}
+	names := cfg.ProfileNames()
+	if len(names) != 2 || names[0] != "homelab" || names[1] != "work" {
+		t.Fatalf("expected sorted profile names [homelab work], got %v", names)
+	}
+	if err := cfg.SelectProfile("missing"); err == nil {
+		t.Fatal("expected error for unknown profile")
+	}
+
+	if err := SaveActiveProfile(path, cfg, "work"); err != nil {
+		t.Fatalf("SaveActiveProfile failed: %v", err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load reloaded failed: %v", err)
+	}
+	if reloaded.ActiveProfile != "work" || reloaded.URL != "https://ldap.work.example" || reloaded.Username != "alice" || reloaded.Theme != "nord" {
+		t.Fatalf("unexpected reloaded profile config: %+v", reloaded)
+	}
+
+	// SaveConnection updates active profile entry as well.
+	if err := SaveConnection(path, reloaded, "https://ldap2.work.example", "bob"); err != nil {
+		t.Fatalf("SaveConnection failed: %v", err)
+	}
+	reloaded, err = Load(path)
+	if err != nil {
+		t.Fatalf("Load after SaveConnection failed: %v", err)
+	}
+	if p := reloaded.Profiles["work"]; p.URL != "https://ldap2.work.example" || p.Username != "bob" {
+		t.Fatalf("expected active profile synced, got %+v", p)
 	}
 }

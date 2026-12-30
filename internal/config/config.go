@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const (
@@ -25,16 +27,25 @@ const (
 	themesDirName  = "themes"
 )
 
+// Profile holds saved server connection details for a named environment.
+// Passwords are never stored in profiles.
+type Profile struct {
+	URL      string `json:"url"`
+	Username string `json:"username"`
+}
+
 // Config holds user-configurable settings for lldap-tui.
 // Passwords are never persisted in the config file.
 type Config struct {
-	URL            string `json:"url"`
-	Username       string `json:"username"`
-	Theme          string `json:"theme"`
-	ThemesDir      string `json:"themes_dir"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
-	TokenStorage   string `json:"token_storage"`
-	Mouse          *bool  `json:"mouse,omitempty"`
+	URL            string             `json:"url"`
+	Username       string             `json:"username"`
+	ActiveProfile  string             `json:"active_profile,omitempty"`
+	Profiles       map[string]Profile `json:"profiles,omitempty"`
+	Theme          string             `json:"theme"`
+	ThemesDir      string             `json:"themes_dir"`
+	TimeoutSeconds int                `json:"timeout_seconds"`
+	TokenStorage   string             `json:"token_storage"`
+	Mouse          *bool              `json:"mouse,omitempty"`
 }
 
 // MouseEnabled reports whether mouse tracking is enabled. It defaults to true
@@ -44,6 +55,27 @@ func (c Config) MouseEnabled() bool {
 		return true
 	}
 	return *c.Mouse
+}
+
+// ProfileNames returns the sorted list of configured profile names.
+func (c Config) ProfileNames() []string {
+	if len(c.Profiles) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(c.Profiles))
+}
+
+// SelectProfile activates the named [Profile] and copies its URL and username
+// onto the top-level [Config] fields.
+func (c *Config) SelectProfile(name string) error {
+	prof, ok := c.Profiles[name]
+	if !ok {
+		return fmt.Errorf("profile %q not found in config", name)
+	}
+	c.ActiveProfile = name
+	c.URL = prof.URL
+	c.Username = prof.Username
+	return nil
 }
 
 // DefaultConfig returns a [Config] populated with [DefaultTheme],
@@ -89,6 +121,7 @@ func Load(path string) (Config, error) {
 		return cfg, nil
 	}
 
+	// #nosec G304 -- config path comes from os.UserConfigDir or explicit --config flag.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -104,6 +137,16 @@ func Load(path string) (Config, error) {
 
 	cfg.URL = parsed.URL
 	cfg.Username = parsed.Username
+	cfg.ActiveProfile = parsed.ActiveProfile
+	if len(parsed.Profiles) > 0 {
+		cfg.Profiles = maps.Clone(parsed.Profiles)
+		if cfg.ActiveProfile != "" && cfg.URL == "" && cfg.Username == "" {
+			if prof, ok := cfg.Profiles[cfg.ActiveProfile]; ok {
+				cfg.URL = prof.URL
+				cfg.Username = prof.Username
+			}
+		}
+	}
 	if parsed.Theme != "" {
 		cfg.Theme = parsed.Theme
 	}
@@ -181,6 +224,7 @@ func Save(path string, cfg Config) error {
 // If path already exists and loads cleanly, its existing fields are preserved
 // so transient CLI flag overrides (such as --theme or --no-mouse) are not
 // written to disk. Otherwise fallback is used as the initial [Config].
+// When an active profile is selected, that profile entry is kept in sync.
 func SaveConnection(path string, fallback Config, url, username string) error {
 	if path == "" {
 		return errors.New("config path must not be empty")
@@ -193,5 +237,27 @@ func SaveConnection(path string, fallback Config, url, username string) error {
 	}
 	toSave.URL = url
 	toSave.Username = username
+	if toSave.ActiveProfile != "" && toSave.Profiles != nil {
+		if _, ok := toSave.Profiles[toSave.ActiveProfile]; ok {
+			toSave.Profiles[toSave.ActiveProfile] = Profile{URL: url, Username: username}
+		}
+	}
+	return Save(path, toSave)
+}
+
+// SaveActiveProfile persists name as the active [Profile] in path via [Save].
+func SaveActiveProfile(path string, fallback Config, name string) error {
+	if path == "" {
+		return errors.New("config path must not be empty")
+	}
+	toSave := fallback
+	if _, err := os.Stat(path); err == nil {
+		if onDisk, loadErr := Load(path); loadErr == nil {
+			toSave = onDisk
+		}
+	}
+	if err := toSave.SelectProfile(name); err != nil {
+		return err
+	}
 	return Save(path, toSave)
 }
