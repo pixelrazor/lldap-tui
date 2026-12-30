@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/pixelrazor/lldap-tui/internal/avatar"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/directory"
@@ -13,40 +14,6 @@ import (
 // New constructs a Users [directory.Model].
 func New(styles theme.Styles) directory.Model {
 	return directory.New("Users", "No matching users.", styles)
-}
-
-func isBuiltinUserAttr(name string) bool {
-	switch name {
-	case "user_id", "mail", "display_name", "first_name", "last_name", "creation_date", "uuid":
-		return true
-	default:
-		return false
-	}
-}
-
-func formatPhotoSummary(values []string) string {
-	count := 0
-	approxBytes := 0
-	for _, v := range values {
-		if v == "" {
-			continue
-		}
-		count++
-		approxBytes += (len(v) * 3) / 4
-	}
-	if count == 0 {
-		return "—"
-	}
-	if count == 1 {
-		if approxBytes >= 1024 {
-			return fmt.Sprintf("Set (%d KB)", approxBytes/1024)
-		}
-		return fmt.Sprintf("Set (%d B)", approxBytes)
-	}
-	if approxBytes >= 1024 {
-		return fmt.Sprintf("%d images (%d KB total)", count, approxBytes/1024)
-	}
-	return fmt.Sprintf("%d images (%d B total)", count, approxBytes)
 }
 
 // BuildItems converts users matching query into [directory.Item] rows.
@@ -90,18 +57,18 @@ func BuildItems(users []lldap.User, userSchema *lldap.AttributeList, query strin
 		}
 		hasAvatar := false
 		for _, attr := range u.Attributes {
-			if isBuiltinUserAttr(attr.Name) {
+			if lldap.IsCoreUserAttribute(attr.Name) {
 				continue
 			}
 			if attr.Name == "avatar" {
 				hasAvatar = true
-				fields = append(fields, directory.Field{Key: "Avatar", Value: formatPhotoSummary(attr.Value)})
+				fields = append(fields, directory.Field{Key: "Avatar", Value: avatar.FormatPhotoSummary(attr.Value)})
 				continue
 			}
 			isPhoto := (attr.Schema != nil && attr.Schema.AttributeType == lldap.AttributeTypeJPEGPhoto) ||
 				schemaByName[attr.Name].AttributeType == lldap.AttributeTypeJPEGPhoto
 			if isPhoto {
-				fields = append(fields, directory.Field{Key: attr.Name, Value: formatPhotoSummary(attr.Value)})
+				fields = append(fields, directory.Field{Key: attr.Name, Value: avatar.FormatPhotoSummary(attr.Value)})
 				continue
 			}
 			val := "—"
@@ -111,7 +78,7 @@ func BuildItems(users []lldap.User, userSchema *lldap.AttributeList, query strin
 			fields = append(fields, directory.Field{Key: attr.Name, Value: val})
 		}
 		if !hasAvatar && u.Avatar != "" {
-			fields = append(fields, directory.Field{Key: "Avatar", Value: formatPhotoSummary([]string{u.Avatar})})
+			fields = append(fields, directory.Field{Key: "Avatar", Value: avatar.FormatPhotoSummary([]string{u.Avatar})})
 		}
 		items = append(items, directory.Item{
 			ID:     u.ID,

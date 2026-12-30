@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/pixelrazor/lldap-tui/internal/avatar"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/directory"
@@ -13,40 +14,6 @@ import (
 // New constructs a Groups [directory.Model].
 func New(styles theme.Styles) directory.Model {
 	return directory.New("Groups", "No matching groups.", styles)
-}
-
-func isBuiltinGroupAttr(name string) bool {
-	switch name {
-	case "group_id", "display_name", "creation_date", "uuid":
-		return true
-	default:
-		return false
-	}
-}
-
-func formatPhotoSummary(values []string) string {
-	count := 0
-	approxBytes := 0
-	for _, v := range values {
-		if v == "" {
-			continue
-		}
-		count++
-		approxBytes += (len(v) * 3) / 4
-	}
-	if count == 0 {
-		return "—"
-	}
-	if count == 1 {
-		if approxBytes >= 1024 {
-			return fmt.Sprintf("Set (%d KB)", approxBytes/1024)
-		}
-		return fmt.Sprintf("Set (%d B)", approxBytes)
-	}
-	if approxBytes >= 1024 {
-		return fmt.Sprintf("%d images (%d KB total)", count, approxBytes/1024)
-	}
-	return fmt.Sprintf("%d images (%d B total)", count, approxBytes)
 }
 
 // BuildItems converts groups matching query into [directory.Item] rows.
@@ -89,13 +56,13 @@ func BuildItems(groups []lldap.Group, groupSchema *lldap.AttributeList, query st
 				directory.Field{Key: "Members", Value: memberStr},
 			)
 			for _, attr := range g.Attributes {
-				if isBuiltinGroupAttr(attr.Name) {
+				if lldap.IsCoreGroupAttribute(attr.Name) {
 					continue
 				}
 				isPhoto := (attr.Schema != nil && attr.Schema.AttributeType == lldap.AttributeTypeJPEGPhoto) ||
 					schemaByName[attr.Name].AttributeType == lldap.AttributeTypeJPEGPhoto
 				if isPhoto {
-					fields = append(fields, directory.Field{Key: attr.Name, Value: formatPhotoSummary(attr.Value)})
+					fields = append(fields, directory.Field{Key: attr.Name, Value: avatar.FormatPhotoSummary(attr.Value)})
 					continue
 				}
 				val := "—"

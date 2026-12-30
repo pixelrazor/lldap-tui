@@ -143,6 +143,42 @@ func IsProtectedGroup(name string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), "lldap_")
 }
 
+// IsCoreUserAttribute reports whether name is one of the core [User] struct
+// fields rendered directly in user detail views.
+func IsCoreUserAttribute(name string) bool {
+	switch name {
+	case "user_id", "mail", "display_name", "first_name", "last_name", "creation_date", "uuid":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsManagedUserAttribute reports whether name is a built-in [User] attribute
+// managed outside custom attribute forms (core fields plus timestamps and avatar).
+func IsManagedUserAttribute(name string) bool {
+	if IsCoreUserAttribute(name) {
+		return true
+	}
+	switch name {
+	case "modified_date", "password_modified_date", "avatar":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsCoreGroupAttribute reports whether name is one of the core [Group] struct
+// fields managed outside custom attribute forms.
+func IsCoreGroupAttribute(name string) bool {
+	switch name {
+	case "group_id", "display_name", "creation_date", "uuid":
+		return true
+	default:
+		return false
+	}
+}
+
 // ValidateAttributeName checks that name matches upstream LLDAP rules:
 // non-empty and containing only ASCII letters (a-z, A-Z), digits (0-9), and dash (-).
 func ValidateAttributeName(name string) error {
