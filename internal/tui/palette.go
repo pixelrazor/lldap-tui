@@ -125,6 +125,7 @@ func (m *App) switchProfile(name string) tea.Cmd {
 	m.form.Close()
 	m.multi.Close()
 	m.palette.Close()
+	m.contextMenu.Close()
 	m.logDrawer.Close()
 	m.filter.Clear()
 	m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
@@ -265,6 +266,8 @@ func (m *App) executePaletteCommand(id string) tea.Cmd {
 		} else {
 			m.mode = modeLogin
 		}
+	case "help.toggle":
+		m.help.ShowAll = !m.help.ShowAll
 	case "quit":
 		return tea.Quit
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/confirm"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/contextmenu"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/filter"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/logdrawer"
@@ -125,14 +126,15 @@ type App struct {
 	groupsView directory.Model
 	schemaView directory.Model
 
-	picker    themepicker.Model
-	confirm   confirm.Model
-	form      form.Model
-	multi     multiselect.Model
-	palette   palette.Model
-	logDrawer logdrawer.Model
-	toast     toast.Model
-	filter    filter.Model
+	picker      themepicker.Model
+	confirm     confirm.Model
+	form        form.Model
+	multi       multiselect.Model
+	palette     palette.Model
+	contextMenu contextmenu.Model
+	logDrawer   logdrawer.Model
+	toast       toast.Model
+	filter      filter.Model
 
 	rawUsers  []lldap.User
 	rawGroups []lldap.Group
@@ -221,6 +223,7 @@ func NewApp(opts Options) App {
 		form:        form.New(styles),
 		multi:       multiselect.New(styles),
 		palette:     palette.New(styles),
+		contextMenu: contextmenu.New(styles),
 		logDrawer:   logdrawer.New(opts.LogBuffer, styles),
 		toast:       toast.New(styles),
 		filter:      filter.New(styles),
@@ -303,6 +306,7 @@ func (m *App) applyTheme(t theme.Theme) {
 	m.form.SetStyles(m.styles)
 	m.multi.SetStyles(m.styles)
 	m.palette.SetStyles(m.styles)
+	m.contextMenu.SetStyles(m.styles)
 	m.logDrawer.SetStyles(m.styles)
 	m.toast.SetStyles(m.styles)
 	m.filter.SetStyles(m.styles)
@@ -367,7 +371,7 @@ func (m *App) notifyInfo(msg string) tea.Cmd {
 }
 
 func (m App) hasOpenModal() bool {
-	return m.palette.IsOpen() || m.picker.IsOpen() || m.confirm.IsOpen() || m.form.IsOpen() || m.multi.IsOpen()
+	return m.contextMenu.IsOpen() || m.palette.IsOpen() || m.picker.IsOpen() || m.confirm.IsOpen() || m.form.IsOpen() || m.multi.IsOpen()
 }
 
 func (m App) shouldPromptKeyringFallback() bool {
@@ -445,6 +449,9 @@ func (m *App) handleKeyringFallbackConfirm(useFile bool) tea.Cmd {
 
 func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
 	switch {
+	case m.contextMenu.IsOpen():
+		m.contextMenu, cmd = m.contextMenu.Update(msg, m.zones)
+		return true, cmd
 	case m.palette.IsOpen():
 		m.palette, cmd = m.palette.Update(msg, m.zones)
 		return true, cmd
@@ -818,6 +825,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.form.Close()
 		m.multi.Close()
 		m.palette.Close()
+		m.contextMenu.Close()
 		m.logDrawer.Close()
 		m.filter.Clear()
 		m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
@@ -832,6 +840,12 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Batch(toastCmd, m.toast.Show("Signed out", toast.KindInfo, defaultToastWindow))
+
+	case contextmenu.SelectMsg:
+		return m, tea.Batch(toastCmd, m.executePaletteCommand(msg.ID))
+
+	case contextmenu.CancelledMsg:
+		return m, toastCmd
 
 	case palette.ExecuteMsg:
 		return m, tea.Batch(toastCmd, m.executePaletteCommand(msg.ID))
@@ -952,6 +966,10 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusMsg = "Selected " + msg.Item.Label
 		return m, toastCmd
 
+	case directory.ContextMenuMsg:
+		m.openContextMenu(msg)
+		return m, toastCmd
+
 	case DataLoadedMsg:
 		if msg.sessionGen != m.sessionGen {
 			return m, toastCmd
@@ -1019,11 +1037,34 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case tea.MouseClickMsg:
-		if msg.Button == tea.MouseLeft && m.zones != nil {
-			if handled, cmd := m.dispatchActiveModal(msg); handled {
+		if m.zones == nil {
+			return m, toastCmd
+		}
+		if msg.Button == tea.MouseRight && m.contextMenu.IsOpen() {
+			if id, ok := m.zones.Hit(msg.X, msg.Y); ok && (id == "modal.contextmenu" || strings.HasPrefix(id, "contextmenu.")) {
+				m.contextMenu.Close()
+				return m, toastCmd
+			}
+			// Close and fall through so right-clicking another row re-targets in one click.
+			m.contextMenu.Close()
+		}
+		if handled, cmd := m.dispatchActiveModal(msg); handled {
+			return m, tea.Batch(toastCmd, cmd)
+		}
+		if msg.Button == tea.MouseRight {
+			if m.mode == modeWorkspace {
+				view := m.activeView()
+				updated, cmd := view.Update(msg, m.zones)
+				*view = updated
 				return m, tea.Batch(toastCmd, cmd)
 			}
+			return m, toastCmd
+		}
+		if msg.Button == tea.MouseLeft {
 			if id, ok := m.zones.Hit(msg.X, msg.Y); ok {
+				if actionID, ok := strings.CutPrefix(id, "footer.action."); ok {
+					return m, tea.Batch(toastCmd, m.executePaletteCommand(actionID))
+				}
 				switch id {
 				case "header.theme":
 					m.openThemePicker()
@@ -1345,7 +1386,15 @@ func (m App) View() tea.View {
 		screen = lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 	} else {
 		header := m.renderHeader(w)
-		footer := m.renderFooter(w)
+		statusLine := m.renderStatusLine(w)
+		statusH := lipgloss.Height(statusLine)
+		var fullHelp string
+		helpH := 1
+		if m.help.ShowAll {
+			fullHelp = m.styles.StatusBar.Width(w).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin(), m.isSelfService())))
+			helpH = lipgloss.Height(fullHelp)
+		}
+		footerH := statusH + helpH
 		originY := lipgloss.Height(header)
 		parts := []string{header}
 		if m.isAdmin() {
@@ -1363,9 +1412,9 @@ func (m App) View() tea.View {
 
 		drawerH := 0
 		if m.logDrawer.IsOpen() {
-			drawerH = min(9, max(h-originY-lipgloss.Height(footer)-5, 4))
+			drawerH = min(9, max(h-originY-footerH-5, 4))
 		}
-		bodyH := max(h-originY-lipgloss.Height(footer)-drawerH, 5)
+		bodyH := max(h-originY-footerH-drawerH, 5)
 		divHovered := m.hoveredZone == "pane.divider" || m.draggingDivider
 		body := m.activeView().View(w, bodyH, originY, m.splitRatio, divHovered, m.zones)
 
@@ -1373,11 +1422,24 @@ func (m App) View() tea.View {
 		if drawerH > 0 {
 			parts = append(parts, m.logDrawer.View(w, drawerH, originY+bodyH, m.zones))
 		}
+		helpY := originY + bodyH + drawerH + statusH
+		helpLine := fullHelp
+		if !m.help.ShowAll {
+			helpLine = m.renderFooterActions(w, helpY)
+		}
+		footer := lipgloss.JoinVertical(lipgloss.Left, statusLine, helpLine)
 		parts = append(parts, footer)
 		screen = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
-	if modal, ok := m.renderActiveModal(w, h); ok {
+	if m.contextMenu.IsOpen() {
+		if box, ox, oy, ok := m.contextMenu.View(w, h, m.zones); ok {
+			screen = lipgloss.NewCompositor(
+				lipgloss.NewLayer(screen),
+				lipgloss.NewLayer(box).X(ox).Y(oy).Z(1),
+			).Render()
+		}
+	} else if modal, ok := m.renderActiveModal(w, h); ok {
 		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
 	}
 
@@ -1471,14 +1533,12 @@ func (m App) renderLoginFooter(width int) string {
 	return m.styles.StatusBar.Width(width).Render(status)
 }
 
-func (m App) renderFooter(width int) string {
+func (m App) renderStatusLine(width int) string {
 	status := m.statusMsg
 	if m.toast.Active() {
 		status = m.toast.View()
 	} else if m.errMsg != "" {
 		status = m.styles.BadgeErr.Render("ERROR") + " " + m.errMsg
 	}
-	statusLine := m.styles.StatusBar.Width(width).Render(status)
-	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin(), m.isSelfService())))
-	return lipgloss.JoinVertical(lipgloss.Left, statusLine, helpLine)
+	return m.styles.StatusBar.Width(width).Render(status)
 }
