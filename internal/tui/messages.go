@@ -63,3 +63,8 @@ type sessionRefreshResultMsg struct {
 type logoutDoneMsg struct {
 	err error
 }
+
+type mutationDoneMsg struct {
+	summary string
+	err     error
+}

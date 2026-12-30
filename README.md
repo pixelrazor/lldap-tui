@@ -58,6 +58,7 @@ Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_T
 | `shift+tab` / `h` / `←` | Previous tab |
 | `1`, `2`, `3` | Jump to Users / Groups / Schema |
 | `/` | Filter current list |
+| `n` / `e` / `d` | Create / edit / delete selected user |
 | `t` | Cycle theme |
 | `T` | Open theme picker (live preview) |
 | `r` | Refresh data from LLDAP |

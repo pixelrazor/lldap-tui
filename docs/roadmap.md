@@ -29,8 +29,8 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 
 ## Phase 2 — Daily Admin Flows (Users & Groups CRUD + Search)
 
-- [ ] Live `/` filtering & sorting across Users, Groups, and Schema
-- [ ] **Users CRUD:** create user form (`charm.land/huh/v2`), edit user details & attributes (`updateUser`), delete user with confirmation modal (`deleteUser`)
+- [x] Live `/` filtering & sorting across Users, Groups, and Schema
+- [x] **Users CRUD:** create user form, edit user details (`updateUser`), delete user with confirmation modal (`deleteUser`)
 - [ ] **Groups CRUD:** create group (`createGroup` / `createGroupWithDetails`), rename/edit group (`updateGroup`), delete group (`deleteGroup`, guarding built-in `lldap_*` groups)
 - [ ] **Membership management:** add/remove user ↔ group memberships from both User and Group views
 - All new forms, pickers, and modals inherit click-to-focus, scroll-under-cursor, and click-outside-to-dismiss support automatically
