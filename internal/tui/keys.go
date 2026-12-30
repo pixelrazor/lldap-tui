@@ -25,6 +25,8 @@ type KeyMap struct {
 	ThemePicker    key.Binding
 	Refresh        key.Binding
 	Logout         key.Binding
+	CommandPalette key.Binding
+	LogDrawer      key.Binding
 	Help           key.Binding
 	Quit           key.Binding
 }
@@ -108,6 +110,14 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("L"),
 			key.WithHelp("L", "logout"),
 		),
+		CommandPalette: key.NewBinding(
+			key.WithKeys("ctrl+p", ":"),
+			key.WithHelp("ctrl+p", "commands"),
+		),
+		LogDrawer: key.NewBinding(
+			key.WithKeys("~"),
+			key.WithHelp("~", "logs"),
+		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),
 			key.WithHelp("?", "help"),
@@ -151,7 +161,7 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 				short:  []key.Binding{k.Edit, k.Attributes, k.SetPassword, k.Refresh, k.ThemePicker, k.Logout, k.Help, k.Quit},
 				full: [][]key.Binding{
 					{k.Edit, k.Attributes, k.SetPassword, k.Refresh},
-					{k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+					{k.CommandPalette, k.LogDrawer, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 				},
 			}
 		}
@@ -163,7 +173,7 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 			full: [][]key.Binding{
 				{k.Up, k.Down, k.Filter},
 				{k.Edit, k.SetPassword, k.Refresh},
-				{k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+				{k.CommandPalette, k.LogDrawer, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 			},
 		}
 	}
@@ -189,7 +199,7 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 			{k.Up, k.Down, k.PrevTab, k.NextTab},
 			{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
 			actions,
-			{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+			{k.CommandPalette, k.LogDrawer, k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 		},
 	}
 }
@@ -200,6 +210,6 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.PrevTab, k.NextTab},
 		{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
 		{k.Create, k.Edit, k.Attributes, k.Delete, k.Members, k.SetPassword},
-		{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
+		{k.CommandPalette, k.LogDrawer, k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 	}
 }

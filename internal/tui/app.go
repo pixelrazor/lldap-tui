@@ -17,12 +17,15 @@ import (
 
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
+	"github.com/pixelrazor/lldap-tui/internal/logging"
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/confirm"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/filter"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/logdrawer"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/multiselect"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/palette"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/themepicker"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/toast"
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
@@ -80,6 +83,7 @@ type Options struct {
 	Client       *lldap.Client
 	SessionStore session.Store
 	Logger       *log.Logger
+	LogBuffer    *logging.RingBuffer
 	Version      string
 	DemoMode     bool
 }
@@ -115,12 +119,14 @@ type App struct {
 	groupsView directory.Model
 	schemaView directory.Model
 
-	picker  themepicker.Model
-	confirm confirm.Model
-	form    form.Model
-	multi   multiselect.Model
-	toast   toast.Model
-	filter  filter.Model
+	picker    themepicker.Model
+	confirm   confirm.Model
+	form      form.Model
+	multi     multiselect.Model
+	palette   palette.Model
+	logDrawer logdrawer.Model
+	toast     toast.Model
+	filter    filter.Model
 
 	rawUsers  []lldap.User
 	rawGroups []lldap.Group
@@ -205,6 +211,8 @@ func NewApp(opts Options) App {
 		confirm:     confirm.New(styles),
 		form:        form.New(styles),
 		multi:       multiselect.New(styles),
+		palette:     palette.New(styles),
+		logDrawer:   logdrawer.New(opts.LogBuffer, styles),
 		toast:       toast.New(styles),
 		filter:      filter.New(styles),
 		connected:   connected,
@@ -278,6 +286,8 @@ func (m *App) applyTheme(t theme.Theme) {
 	m.confirm.SetStyles(m.styles)
 	m.form.SetStyles(m.styles)
 	m.multi.SetStyles(m.styles)
+	m.palette.SetStyles(m.styles)
+	m.logDrawer.SetStyles(m.styles)
 	m.toast.SetStyles(m.styles)
 	m.filter.SetStyles(m.styles)
 }
@@ -342,6 +352,9 @@ func (m *App) notifyInfo(msg string) tea.Cmd {
 
 func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
 	switch {
+	case m.palette.IsOpen():
+		m.palette, cmd = m.palette.Update(msg, m.zones)
+		return true, cmd
 	case m.picker.IsOpen():
 		m.picker, cmd = m.picker.Update(msg, m.zones)
 		return true, cmd
@@ -365,6 +378,8 @@ func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
 
 func (m App) renderActiveModal(w, h int) (string, bool) {
 	switch {
+	case m.palette.IsOpen():
+		return m.palette.View(w, h, m.zones), true
 	case m.picker.IsOpen():
 		return m.picker.View(w, h, m.zones), true
 	case m.confirm.IsOpen():
@@ -692,6 +707,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.confirm.Close()
 		m.form.Close()
 		m.multi.Close()
+		m.palette.Close()
+		m.logDrawer.Close()
 		m.filter.Clear()
 		m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
 		m.refreshViewItems()
@@ -705,6 +722,12 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Batch(toastCmd, m.toast.Show("Signed out", toast.KindInfo, defaultToastWindow))
+
+	case palette.ExecuteMsg:
+		return m, tea.Batch(toastCmd, m.executePaletteCommand(msg.ID))
+
+	case palette.CancelledMsg:
+		return m, toastCmd
 
 	case themepicker.PreviewMsg:
 		m.applyTheme(msg.Theme)
@@ -931,6 +954,13 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeWorkspace {
+			if m.logDrawer.IsOpen() && m.zones != nil {
+				if id, ok := m.zones.Hit(msg.X, msg.Y); ok && id == "drawer.logs" {
+					var cmd tea.Cmd
+					m.logDrawer, cmd = m.logDrawer.Update(msg, m.zones)
+					return m, tea.Batch(toastCmd, cmd)
+				}
+			}
 			view := m.activeView()
 			updated, cmd := view.Update(msg, m.zones)
 			*view = updated
@@ -980,6 +1010,12 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, toastCmd)
 		}
 		switch {
+		case m.palette.IsOpen():
+			var cmd tea.Cmd
+			m.palette, cmd = m.palette.Update(msg, m.zones)
+			if cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 		case m.form.IsOpen():
 			var cmd tea.Cmd
 			m.form, cmd = m.form.Update(msg, m.zones)
@@ -1149,6 +1185,11 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.mode = modeLogin
 		}
 		return m, nil
+	case key.Matches(msg, m.keys.CommandPalette):
+		return m, m.openCommandPalette()
+	case key.Matches(msg, m.keys.LogDrawer):
+		m.logDrawer.Toggle()
+		return m, nil
 	case key.Matches(msg, m.keys.Refresh):
 		if !m.connected {
 			return m, m.toast.Show("Demo mode — sign in to refresh live data", toast.KindWarn, defaultToastWindow)
@@ -1205,11 +1246,19 @@ func (m App) View() tea.View {
 			parts = append(parts, filterBar)
 		}
 
-		bodyH := max(h-originY-lipgloss.Height(footer), 5)
+		drawerH := 0
+		if m.logDrawer.IsOpen() {
+			drawerH = min(9, max(h-originY-lipgloss.Height(footer)-5, 4))
+		}
+		bodyH := max(h-originY-lipgloss.Height(footer)-drawerH, 5)
 		divHovered := m.hoveredZone == "pane.divider" || m.draggingDivider
 		body := m.activeView().View(w, bodyH, originY, m.splitRatio, divHovered, m.zones)
 
-		parts = append(parts, body, footer)
+		parts = append(parts, body)
+		if drawerH > 0 {
+			parts = append(parts, m.logDrawer.View(w, drawerH, originY+bodyH, m.zones))
+		}
+		parts = append(parts, footer)
 		screen = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
