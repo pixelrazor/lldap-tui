@@ -1,0 +1,358 @@
+// Package form provides a reusable keyboard- and mouse-friendly modal form
+// backed by Bubbles v2 text inputs with inline validation and click-outside dismiss.
+package form
+
+import (
+	"cmp"
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/pixelrazor/lldap-tui/internal/theme"
+	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
+)
+
+const inputWidth = 38
+
+// FieldSpec describes a single input or read-only field in a [Model].
+type FieldSpec struct {
+	Key         string
+	Label       string
+	Placeholder string
+	Value       string
+	Required    bool
+	ReadOnly    bool
+	Validate    func(string) error
+}
+
+// SubmitMsg is emitted when the user submits a valid form.
+type SubmitMsg struct {
+	ID     string
+	Values map[string]string
+}
+
+// CancelledMsg is emitted when the user cancels or clicks outside the form modal.
+type CancelledMsg struct {
+	ID string
+}
+
+type fieldState struct {
+	spec  FieldSpec
+	input textinput.Model
+}
+
+// Model holds state for a modal form with editable and read-only fields.
+type Model struct {
+	open        bool
+	id          string
+	title       string
+	submitLabel string
+	errMsg      string
+	fields      []fieldState
+	focusOrder  []int // indices into fields for editable inputs
+	focusPos    int   // [0..len-1] editable fields, len = Cancel, len+1 = Submit
+	hovered     string
+	styles      theme.Styles
+}
+
+// New constructs a closed [Model] styled with styles.
+func New(styles theme.Styles) Model {
+	return Model{styles: styles}
+}
+
+// SetStyles updates the active [theme.Styles] and refreshes all field inputs.
+func (m *Model) SetStyles(styles theme.Styles) {
+	m.styles = styles
+	for i := range m.fields {
+		m.fields[i].input.SetStyles(styles.TextInput)
+	}
+}
+
+// IsOpen reports whether the form modal is currently displayed.
+func (m Model) IsOpen() bool {
+	return m.open
+}
+
+// Open initializes and displays the form modal for id with fields.
+// It focuses the first editable field, or the Submit button if none are editable.
+func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd {
+	m.open = true
+	m.id = id
+	m.title = title
+	m.submitLabel = cmp.Or(submitLabel, "Save")
+	m.errMsg = ""
+	m.hovered = ""
+	m.fields = make([]fieldState, len(fields))
+	m.focusOrder = m.focusOrder[:0]
+
+	for i, spec := range fields {
+		in := textinput.New()
+		in.Prompt = ""
+		in.Placeholder = spec.Placeholder
+		in.SetValue(spec.Value)
+		in.SetWidth(inputWidth)
+		in.SetStyles(m.styles.TextInput)
+		m.fields[i] = fieldState{spec: spec, input: in}
+		if !spec.ReadOnly {
+			m.focusOrder = append(m.focusOrder, i)
+		}
+	}
+
+	if len(m.focusOrder) > 0 {
+		return m.setFocusPos(0)
+	}
+	return m.setFocusPos(1) // Submit button
+}
+
+// Close hides the modal without emitting a message.
+func (m *Model) Close() {
+	m.open = false
+	m.errMsg = ""
+	m.hovered = ""
+	for i := range m.fields {
+		m.fields[i].input.Blur()
+	}
+}
+
+// SetError displays an inline validation or server error message inside the form.
+func (m *Model) SetError(msg string) {
+	m.errMsg = msg
+}
+
+func (m *Model) cancelPos() int {
+	return len(m.focusOrder)
+}
+
+func (m *Model) submitPos() int {
+	return len(m.focusOrder) + 1
+}
+
+func (m *Model) focusCount() int {
+	return len(m.focusOrder) + 2
+}
+
+func (m *Model) setFocusPos(pos int) tea.Cmd {
+	count := m.focusCount()
+	m.focusPos = ((pos % count) + count) % count
+	for i := range m.fields {
+		m.fields[i].input.Blur()
+	}
+	if m.focusPos < len(m.focusOrder) {
+		fieldIdx := m.focusOrder[m.focusPos]
+		return m.fields[fieldIdx].input.Focus()
+	}
+	return nil
+}
+
+// Update handles keyboard and mouse events while the modal is open.
+func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
+	if !m.open {
+		return m, nil
+	}
+
+	switch msg := msg.(type) {
+	case tea.MouseMotionMsg:
+		if zones != nil {
+			if id, ok := zones.Hit(msg.X, msg.Y); ok {
+				m.hovered = id
+			} else {
+				m.hovered = ""
+			}
+		}
+		return m, nil
+
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft || zones == nil {
+			return m, nil
+		}
+		id, ok := zones.Hit(msg.X, msg.Y)
+		switch {
+		case ok && strings.HasPrefix(id, "form.field."):
+			key := strings.TrimPrefix(id, "form.field.")
+			for pos, fieldIdx := range m.focusOrder {
+				if m.fields[fieldIdx].spec.Key == key {
+					return m, m.setFocusPos(pos)
+				}
+			}
+			return m, nil
+		case ok && id == "form.cancel":
+			return m.cancel()
+		case ok && id == "form.submit":
+			return m.submit()
+		case !ok || (id != "modal.form" && !strings.HasPrefix(id, "form.")):
+			return m.cancel()
+		}
+		return m, nil
+
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "esc":
+			return m.cancel()
+		case "tab", "down":
+			return m, m.setFocusPos(m.focusPos + 1)
+		case "shift+tab", "up":
+			return m, m.setFocusPos(m.focusPos - 1)
+		case "left", "right":
+			if m.focusPos == m.cancelPos() {
+				return m, m.setFocusPos(m.submitPos())
+			}
+			if m.focusPos == m.submitPos() {
+				return m, m.setFocusPos(m.cancelPos())
+			}
+		case "enter":
+			switch {
+			case m.focusPos == m.cancelPos():
+				return m.cancel()
+			case m.focusPos == m.submitPos() || m.focusPos == len(m.focusOrder)-1:
+				return m.submit()
+			default:
+				return m, m.setFocusPos(m.focusPos + 1)
+			}
+		}
+
+		if m.focusPos < len(m.focusOrder) {
+			fieldIdx := m.focusOrder[m.focusPos]
+			var cmd tea.Cmd
+			m.fields[fieldIdx].input, cmd = m.fields[fieldIdx].input.Update(msg)
+			m.errMsg = ""
+			return m, cmd
+		}
+	}
+
+	return m, nil
+}
+
+func (m Model) cancel() (Model, tea.Cmd) {
+	id := m.id
+	m.Close()
+	return m, func() tea.Msg { return CancelledMsg{ID: id} }
+}
+
+func (m Model) submit() (Model, tea.Cmd) {
+	values := make(map[string]string, len(m.fields))
+	for _, f := range m.fields {
+		val := strings.TrimSpace(f.input.Value())
+		if f.spec.ReadOnly {
+			values[f.spec.Key] = f.spec.Value
+			continue
+		}
+		if f.spec.Required && val == "" {
+			m.errMsg = fmt.Sprintf("%s is required", f.spec.Label)
+			return m, nil
+		}
+		if f.spec.Validate != nil {
+			if err := f.spec.Validate(val); err != nil {
+				m.errMsg = err.Error()
+				return m, nil
+			}
+		}
+		values[f.spec.Key] = val
+	}
+	id := m.id
+	m.Close()
+	return m, func() tea.Msg { return SubmitMsg{ID: id, Values: values} }
+}
+
+// View renders the form modal centered over width x height and registers hit-zones.
+// The container zone "modal.form" is registered before field and button zones so
+// reverse-order hit-testing hits individual controls first.
+func (m Model) View(width, height int, zones *layout.Registry) string {
+	if !m.open {
+		return ""
+	}
+
+	lines := []string{
+		m.styles.ModalTitle.Render(m.title),
+	}
+	// Modal border (1) + top padding (1) + ModalTitle line (1) + MarginBottom (1) = 4.
+	relY := 4
+
+	type pendingZone struct {
+		id string
+		y  int
+		w  int
+	}
+	var fieldZones []pendingZone
+
+	for i, f := range m.fields {
+		label := f.spec.Label
+		if f.spec.Required && !f.spec.ReadOnly {
+			label += " *"
+		}
+		if f.spec.ReadOnly {
+			label += " (read-only)"
+			lines = append(lines, m.styles.Muted.Render(label))
+			relY++
+			val := cmp.Or(f.spec.Value, "—")
+			lines = append(lines, m.styles.Muted.Render(val))
+			relY++
+		} else {
+			lines = append(lines, m.styles.DetailKey.Width(inputWidth).Render(label))
+			relY++
+			rendered := f.input.View()
+			lines = append(lines, rendered)
+			fieldZones = append(fieldZones, pendingZone{
+				id: "form.field." + f.spec.Key,
+				y:  relY,
+				w:  inputWidth + 2,
+			})
+			relY++
+		}
+		if i < len(m.fields)-1 {
+			lines = append(lines, "")
+			relY++
+		}
+	}
+
+	if m.errMsg != "" {
+		lines = append(lines, "")
+		relY++
+		lines = append(lines, m.styles.BadgeErr.Render("ERR")+" "+m.styles.DetailValue.Render(m.errMsg))
+		relY += lipgloss.Height(m.errMsg)
+	}
+
+	lines = append(lines, "")
+	relY++
+
+	cancelStyle := m.styles.Button
+	submitStyle := m.styles.Button
+	if m.focusPos == m.cancelPos() {
+		cancelStyle = m.styles.ButtonActive
+	} else if m.hovered == "form.cancel" {
+		cancelStyle = m.styles.ButtonHover
+	}
+	if m.focusPos == m.submitPos() {
+		submitStyle = m.styles.ButtonActive
+	} else if m.hovered == "form.submit" {
+		submitStyle = m.styles.ButtonHover
+	}
+
+	cancelBtn := cancelStyle.Render("Cancel")
+	submitBtn := submitStyle.Render(m.submitLabel)
+	btnRow := lipgloss.JoinHorizontal(lipgloss.Center, cancelBtn, "  ", submitBtn)
+	lines = append(lines, btnRow)
+	btnRelY := relY
+
+	box := m.styles.Modal.Render(strings.Join(lines, "\n"))
+	bw, bh := lipgloss.Size(box)
+	ox := max((width-bw)/2, 0)
+	oy := max((height-bh)/2, 0)
+
+	if zones != nil {
+		// Register container first so child zones win in reverse z-order lookup.
+		zones.Register("modal.form", layout.Rect{X: ox, Y: oy, W: bw, H: bh})
+		contentX := ox + 1 + 2 // border (1) + left padding (2)
+		for _, fz := range fieldZones {
+			zones.Register(fz.id, layout.Rect{X: contentX, Y: oy + fz.y, W: fz.w, H: 1})
+		}
+		cw := lipgloss.Width(cancelBtn)
+		sw := lipgloss.Width(submitBtn)
+		zones.Register("form.cancel", layout.Rect{X: contentX, Y: oy + btnRelY, W: cw, H: 1})
+		zones.Register("form.submit", layout.Rect{X: contentX + cw + 2, Y: oy + btnRelY, W: sw, H: 1})
+	}
+
+	return box
+}
