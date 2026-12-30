@@ -42,10 +42,12 @@ func main() {
 	}
 
 	cliLog := logging.NewCLI(os.Stderr)
+	logBuf := logging.NewRingBuffer(500)
 
 	tuiLog, closeLog, err := logging.NewTUI(logging.Options{
 		FilePath: *flagLogFile,
 		Level:    *flagLogLevel,
+		Ring:     logBuf,
 	})
 	if err != nil {
 		cliLog.Error("failed to initialize logger", "err", err)
@@ -155,6 +157,7 @@ func main() {
 		Client:       client,
 		SessionStore: store,
 		Logger:       tuiLog,
+		LogBuffer:    logBuf,
 		Version:      version,
 		DemoMode:     *flagDemo,
 	})
