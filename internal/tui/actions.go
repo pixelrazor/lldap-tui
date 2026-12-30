@@ -6,7 +6,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
-	"github.com/pixelrazor/lldap-tui/internal/tui/views/directory"
 )
 
 type footerAction struct {
@@ -70,8 +69,4 @@ func (m App) renderFooterActions(width, y int) string {
 	}
 
 	return m.styles.StatusBar.Width(width).Render(b.String())
-}
-
-func (m *App) openContextMenu(msg directory.ContextMenuMsg) {
-	m.contextMenu.Open(msg.X, msg.Y, m.contextMenuItems(msg.HasItem, msg.Item))
 }

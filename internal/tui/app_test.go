@@ -189,7 +189,7 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 	m, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = m.(App)
 
-	// Drain loginResultMsg -> login.SuccessMsg through App.Update.
+	// Drain login.SubmitMsg -> loginAuthResultMsg through App.Update.
 	var enteredWorkspace bool
 	for _, msg := range collectMsgs(cmd) {
 		m, nextCmd := app.Update(msg)
@@ -206,7 +206,7 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 		t.Fatalf("expected login to transition to connected workspace, mode=%v connected=%v", app.mode, app.connected)
 	}
 
-	// Failed login (401) returns to non-busy login screen with inline error.
+	// Failed login (401) returns to non-busy login screen with inline error and no OPAQUE hint.
 	statusCode = http.StatusUnauthorized
 	app = newLoginApp()
 	m, _ = app.Update(keyPress('x', "x"))
@@ -214,8 +214,12 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 	m, cmd = app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = m.(App)
 	for _, msg := range collectMsgs(cmd) {
-		m, _ = app.Update(msg)
+		m, nextCmd := app.Update(msg)
 		app = m.(App)
+		for _, msg2 := range collectMsgs(nextCmd) {
+			m, _ = app.Update(msg2)
+			app = m.(App)
+		}
 	}
 	if app.mode != modeLogin || app.connected {
 		t.Fatalf("expected failed login to remain on login screen, mode=%v connected=%v", app.mode, app.connected)
@@ -226,6 +230,41 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "ERROR") {
 		t.Fatalf("expected inline error on failed login, got:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "--auth-method simple") {
+		t.Fatalf("expected 401 error not to include --auth-method simple hint, got:\n%s", rendered)
+	}
+
+	// OPAQUE 404 adds --auth-method simple hint via App.Update.
+	opaqueSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer opaqueSrv.Close()
+	opaqueCfg := config.DefaultConfig()
+	opaqueCfg.URL = opaqueSrv.URL
+	opaqueCfg.Username = "admin"
+	opaqueApp := NewApp(Options{
+		Config:       opaqueCfg,
+		Registry:     theme.NewRegistry(),
+		SessionStore: session.NewMemoryStore(),
+	})
+	m, _ = opaqueApp.Update(keyPress('x', "x"))
+	opaqueApp = m.(App)
+	m, cmd = opaqueApp.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	opaqueApp = m.(App)
+	for _, msg := range collectMsgs(cmd) {
+		m, nextCmd := opaqueApp.Update(msg)
+		opaqueApp = m.(App)
+		for _, msg2 := range collectMsgs(nextCmd) {
+			m, _ = opaqueApp.Update(msg2)
+			opaqueApp = m.(App)
+		}
+	}
+	opaqueRendered := opaqueApp.View().Content
+	opaquePlain := regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`).ReplaceAllString(opaqueRendered, "")
+	opaqueCollapsed := strings.Join(strings.Fields(strings.ReplaceAll(opaquePlain, "│", " ")), " ")
+	if !strings.Contains(opaqueCollapsed, "--auth-method simple") {
+		t.Fatalf("expected OPAQUE 404 via App.Update to include --auth-method simple hint, got:\n%s", opaquePlain)
 	}
 
 	// login.QuitMsg exits cleanly via tea.Quit.
@@ -376,12 +415,13 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	})
 
 	// User A logs in with Remember: true.
-	m, cmd := app.Update(login.SuccessMsg{
-		URL:      url,
-		Username: "alice",
-		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"alice","groups":["lldap_admin"]}`), RefreshToken: "rt-alice"},
-		Remember: true,
-		Client:   lldap.NewClient(url),
+	m, cmd := app.Update(loginAuthResultMsg{
+		url:        url,
+		username:   "alice",
+		tokens:     lldap.AuthTokens{Token: testJWT(`{"user":"alice","groups":["lldap_admin"]}`), RefreshToken: "rt-alice"},
+		remember:   true,
+		client:     lldap.NewClient(url),
+		sessionGen: app.sessionGen,
 	})
 	app = m.(App)
 	for _, msg := range collectMsgs(cmd) {
@@ -394,12 +434,13 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	}
 
 	// User B logs in with Remember: true -> replaces alice's saved session.
-	m, cmd = app.Update(login.SuccessMsg{
-		URL:      url,
-		Username: "bob",
-		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob"},
-		Remember: true,
-		Client:   lldap.NewClient(url),
+	m, cmd = app.Update(loginAuthResultMsg{
+		url:        url,
+		username:   "bob",
+		tokens:     lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob"},
+		remember:   true,
+		client:     lldap.NewClient(url),
+		sessionGen: app.sessionGen,
 	})
 	app = m.(App)
 	for _, msg := range collectMsgs(cmd) {
@@ -422,12 +463,13 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	}
 
 	// User B logs in with Remember: false -> removes stored token while keeping URL/username in config.
-	m, cmd = app.Update(login.SuccessMsg{
-		URL:      url,
-		Username: "bob",
-		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob-2"},
-		Remember: false,
-		Client:   lldap.NewClient(url),
+	m, cmd = app.Update(loginAuthResultMsg{
+		url:        url,
+		username:   "bob",
+		tokens:     lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob-2"},
+		remember:   false,
+		client:     lldap.NewClient(url),
+		sessionGen: app.sessionGen,
 	})
 	app = m.(App)
 	for _, msg := range collectMsgs(cmd) {

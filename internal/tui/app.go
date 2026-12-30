@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 
+	"github.com/pixelrazor/lldap-tui/internal/auth"
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/logging"
@@ -71,6 +72,17 @@ type tokenPersistResultMsg struct {
 	url        string
 	user       string
 	token      string
+	client     *lldap.Client
+	err        error
+	sessionGen uint64
+}
+
+type loginAuthResultMsg struct {
+	url        string
+	username   string
+	authMethod string
+	tokens     lldap.AuthTokens
+	remember   bool
 	client     *lldap.Client
 	err        error
 	sessionGen uint64
@@ -140,15 +152,22 @@ type App struct {
 	groupsView directory.Model
 	schemaView directory.Model
 
-	picker      themepicker.Model
-	confirm     confirm.Model
-	form        form.Model
-	multi       multiselect.Model
-	palette     palette.Model
-	contextMenu contextmenu.Model
-	logDrawer   logdrawer.Model
-	toast       toast.Model
-	filter      filter.Model
+	picker        themepicker.Model
+	confirm       confirm.Model
+	form          form.Model
+	multi         multiselect.Model
+	palette       palette.Model
+	contextMenu   contextmenu.Model
+	activeOverlay overlayKind
+	onConfirm     func(*App, bool) tea.Cmd
+	onConfirmID   string
+	onFormSubmit  func(*App, map[string]string) tea.Cmd
+	onFormID      string
+	onMultiSubmit func(*App, multiselect.SubmitMsg) tea.Cmd
+	onMultiID     string
+	logDrawer     logdrawer.Model
+	toast         toast.Model
+	filter        filter.Model
 
 	rawUsers  []lldap.User
 	rawGroups []lldap.Group
@@ -190,11 +209,6 @@ func NewApp(opts Options) App {
 	h := help.New()
 	h.Styles = styles.Help
 
-	timeout := time.Duration(opts.Config.TimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-
 	connected := opts.Client != nil && opts.Client.Token() != ""
 	var claims lldap.JWTClaims
 	if connected {
@@ -225,10 +239,8 @@ func NewApp(opts Options) App {
 			URL:           opts.Config.URL,
 			Username:      opts.Config.Username,
 			AuthMethod:    opts.Config.EffectiveAuthMethod(),
-			Timeout:       timeout,
 			StoragePolicy: opts.SessionStore.Policy(),
 			Styles:        styles,
-			Logger:        opts.Logger,
 		}),
 		usersView:   users.New(styles),
 		groupsView:  groups.New(styles),
@@ -354,20 +366,6 @@ func (m *App) persistConnection(url, username string) tea.Cmd {
 	}
 }
 
-func (m *App) attachTokenRefreshCallback(client *lldap.Client, url, username string) {
-	if client == nil || m.opts.SessionStore.Policy() == session.PolicyNone {
-		return
-	}
-	store := m.opts.SessionStore
-	client.SetOnTokenRefreshed(func(tok lldap.AuthTokens) {
-		if tok.RefreshToken != "" {
-			sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer scancel()
-			_ = store.Set(sctx, url, username, tok.RefreshToken)
-		}
-	})
-}
-
 func (m *App) activeView() *directory.Model {
 	if !m.isAdmin() {
 		return &m.usersView
@@ -405,10 +403,6 @@ func (m *App) notifyInfo(msg string) tea.Cmd {
 	return m.toast.Show(msg, toast.KindInfo, defaultToastWindow)
 }
 
-func (m App) hasOpenModal() bool {
-	return m.contextMenu.IsOpen() || m.palette.IsOpen() || m.picker.IsOpen() || m.confirm.IsOpen() || m.form.IsOpen() || m.multi.IsOpen()
-}
-
 func (m App) shouldPromptKeyringFallback() bool {
 	return !m.opts.DemoMode &&
 		!m.opts.Config.KeyringPrompted &&
@@ -430,10 +424,13 @@ func (m App) probeKeyringCmd() tea.Cmd {
 
 func (m *App) openKeyringFallbackPrompt() {
 	m.opts.Config.KeyringPrompted = true
-	m.confirm.Open(
+	m.openConfirm(
 		confirmKeyringFileID,
 		"No OS keyring detected",
 		"Save sessions to a private file to stay signed in?\nOnly a revocable token is stored — never your password.",
+		func(a *App, confirmed bool) tea.Cmd {
+			return a.handleKeyringFallbackConfirm(confirmed)
+		},
 	)
 	m.confirm.SetLabels("No", "Save to file")
 	m.confirm.SetLink("More info: ", "Config docs ↗", configDocsHeadlessURL)
@@ -501,52 +498,6 @@ func (m *App) handleKeyringFallbackConfirm(useFile bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
-	switch {
-	case m.contextMenu.IsOpen():
-		m.contextMenu, cmd = m.contextMenu.Update(msg, m.zones)
-		return true, cmd
-	case m.palette.IsOpen():
-		m.palette, cmd = m.palette.Update(msg, m.zones)
-		return true, cmd
-	case m.picker.IsOpen():
-		m.picker, cmd = m.picker.Update(msg, m.zones)
-		return true, cmd
-	case m.confirm.IsOpen():
-		if _, isWheel := msg.(tea.MouseWheelMsg); !isWheel {
-			m.confirm, cmd = m.confirm.Update(msg, m.zones)
-		}
-		return true, cmd
-	case m.form.IsOpen():
-		if _, isWheel := msg.(tea.MouseWheelMsg); !isWheel {
-			m.form, cmd = m.form.Update(msg, m.zones)
-		}
-		return true, cmd
-	case m.multi.IsOpen():
-		m.multi, cmd = m.multi.Update(msg, m.zones)
-		return true, cmd
-	default:
-		return false, nil
-	}
-}
-
-func (m App) renderActiveModal(w, h int) (string, bool) {
-	switch {
-	case m.palette.IsOpen():
-		return m.palette.View(w, h, m.zones), true
-	case m.picker.IsOpen():
-		return m.picker.View(w, h, m.zones), true
-	case m.confirm.IsOpen():
-		return m.confirm.View(w, h, m.zones), true
-	case m.form.IsOpen():
-		return m.form.View(w, h, m.zones), true
-	case m.multi.IsOpen():
-		return m.multi.View(w, h, m.zones), true
-	default:
-		return "", false
-	}
-}
-
 func (m App) requestTimeout() time.Duration {
 	if m.opts.Config.TimeoutSeconds > 0 {
 		return time.Duration(m.opts.Config.TimeoutSeconds) * time.Second
@@ -563,25 +514,7 @@ func (m App) tryCachedRefreshCmd() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-
-		rt, err := store.Get(ctx, url, user)
-		if err != nil {
-			return sessionRefreshResultMsg{err: err, sessionGen: gen}
-		}
-
-		client := lldap.NewClient(
-			url,
-			lldap.WithTimeout(timeout),
-			lldap.WithRefreshToken(rt),
-			lldap.WithOnTokenRefreshed(func(tok lldap.AuthTokens) {
-				if tok.RefreshToken != "" {
-					sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
-					defer scancel()
-					_ = store.Set(sctx, url, user, tok.RefreshToken)
-				}
-			}),
-		)
-		tokens, err := client.Refresh(ctx)
+		client, tokens, err := auth.RefreshFromStore(ctx, store, url, user, timeout)
 		if err != nil {
 			return sessionRefreshResultMsg{err: err, sessionGen: gen}
 		}
@@ -670,7 +603,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, toastCmd
 		}
 		if msg.err == nil {
-			m.attachTokenRefreshCallback(msg.client, msg.url, msg.user)
+			auth.AttachTokenRefreshCallback(msg.client, m.opts.SessionStore, msg.url, msg.user)
 		} else if errors.Is(msg.err, session.ErrKeyringUnavailable) {
 			if m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
 				m.pendingTokenURL = msg.url
@@ -735,19 +668,58 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusMsg = "Restored session for " + m.currentUser
 		return m, tea.Batch(toastCmd, m.toast.Show("Restored session for "+m.currentUser, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
 
-	case login.SuccessMsg:
+	case login.SubmitMsg:
+		timeout := m.requestTimeout()
+		gen := m.sessionGen
+		logger := m.opts.Logger
+		if logger != nil {
+			logger.Debug("submitting login", "url", msg.URL, "user", msg.Username, "auth_method", msg.AuthMethod)
+		}
+		return m, tea.Batch(toastCmd, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			client, tokens, err := auth.Login(ctx, msg.URL, msg.Username, msg.Password, msg.AuthMethod, timeout)
+			return loginAuthResultMsg{
+				url:        msg.URL,
+				username:   msg.Username,
+				authMethod: msg.AuthMethod,
+				tokens:     tokens,
+				remember:   msg.Remember,
+				client:     client,
+				err:        err,
+				sessionGen: gen,
+			}
+		})
+
+	case loginAuthResultMsg:
+		if msg.sessionGen != m.sessionGen {
+			return m, toastCmd
+		}
+		if msg.err != nil {
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("login failed", "url", msg.url, "user", msg.username, "auth_method", msg.authMethod, "err", msg.err)
+			}
+			m.loginView.SetError(auth.FormatLoginError(msg.err, msg.authMethod))
+			return m, toastCmd
+		}
+		if m.opts.Logger != nil {
+			m.opts.Logger.Info("login succeeded", "url", msg.url, "user", msg.username)
+		}
+		m.loginView.ClearPassword()
+		m.loginView.SetBusy(false)
+
 		m.sessionGen++
 		m.pendingAuth = false
 		prevURL, prevUser := m.opts.Config.URL, m.opts.Config.Username
-		m.opts.Client = msg.Client
-		m.backend = NewLiveBackend(msg.Client)
-		m.currentURL = msg.URL
-		m.currentUser = msg.Username
+		m.opts.Client = msg.client
+		m.backend = NewLiveBackend(msg.client)
+		m.currentURL = msg.url
+		m.currentUser = msg.username
 		m.connected = true
 		m.mode = modeWorkspace
 		m.errMsg = ""
 		m.claims = lldap.JWTClaims{}
-		if parsed, err := lldap.ParseJWTClaims(msg.Tokens.Token); err == nil {
+		if parsed, err := lldap.ParseJWTClaims(msg.tokens.Token); err == nil {
 			m.claims = parsed
 		}
 		if !m.isAdmin() {
@@ -757,14 +729,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if toastCmd != nil {
 			cmds = append(cmds, toastCmd)
 		}
-		if connCmd := m.persistConnection(msg.URL, msg.Username); connCmd != nil {
+		if connCmd := m.persistConnection(msg.url, msg.username); connCmd != nil {
 			cmds = append(cmds, connCmd)
 		}
 		switch {
-		case msg.Remember && msg.Tokens.RefreshToken != "":
+		case msg.remember && msg.tokens.RefreshToken != "":
 			store := m.opts.SessionStore
-			url, user, token := msg.URL, msg.Username, msg.Tokens.RefreshToken
-			client := msg.Client
+			url, user, token := msg.url, msg.username, msg.tokens.RefreshToken
+			client := msg.client
 			gen := m.sessionGen
 			cmds = append(cmds, func() tea.Msg {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -782,9 +754,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					sessionGen: gen,
 				}
 			})
-		case !msg.Remember && m.opts.SessionStore.Policy() != session.PolicyNone:
+		case !msg.remember && m.opts.SessionStore.Policy() != session.PolicyNone:
 			store := m.opts.SessionStore
-			url, user := msg.URL, msg.Username
+			url, user := msg.url, msg.username
 			cmds = append(cmds, func() tea.Msg {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
@@ -796,10 +768,10 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			})
 		}
 		if m.opts.Logger != nil {
-			m.opts.Logger.Info("entered workspace after login", "url", msg.URL, "user", msg.Username, "remember", msg.Remember)
+			m.opts.Logger.Info("entered workspace after login", "url", msg.url, "user", msg.username, "remember", msg.remember)
 		}
-		m.statusMsg = "Signed in as " + msg.Username
-		cmds = append(cmds, m.toast.Show("Signed in as "+msg.Username, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
+		m.statusMsg = "Signed in as " + msg.username
+		cmds = append(cmds, m.toast.Show("Signed in as "+msg.username, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
 		return m, tea.Batch(cmds...)
 
 	case login.DemoMsg:
@@ -877,12 +849,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.errMsg = ""
 		m.statusMsg = ""
 		m.draggingDivider = false
-		m.picker.Close()
-		m.confirm.Close()
-		m.form.Close()
-		m.multi.Close()
-		m.palette.Close()
-		m.contextMenu.Close()
+		m.closeAllOverlays()
 		m.logDrawer.Close()
 		m.filter.Clear()
 		m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
@@ -927,6 +894,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case confirm.ResultMsg:
+		cb, cbID := m.onConfirm, m.onConfirmID
+		m.onConfirm, m.onConfirmID = nil, ""
+		if cb != nil && cbID == msg.ID {
+			return m, tea.Batch(toastCmd, cb(&m, msg.Confirmed))
+		}
 		switch {
 		case msg.ID == confirmKeyringFileID:
 			return m, tea.Batch(toastCmd, m.handleKeyringFallbackConfirm(msg.Confirmed))
@@ -948,6 +920,11 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case form.SubmitMsg:
+		cb, cbID := m.onFormSubmit, m.onFormID
+		m.onFormSubmit, m.onFormID = nil, ""
+		if cb != nil && cbID == msg.ID {
+			return m, tea.Batch(toastCmd, cb(&m, msg.Values))
+		}
 		switch {
 		case msg.ID == formGroupCreateID || strings.HasPrefix(msg.ID, formGroupEditPrefix):
 			return m, tea.Batch(toastCmd, m.handleGroupFormSubmit(msg))
@@ -969,12 +946,19 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case form.CancelledMsg:
+		m.onFormSubmit, m.onFormID = nil, ""
 		return m, toastCmd
 
 	case multiselect.SubmitMsg:
+		cb, cbID := m.onMultiSubmit, m.onMultiID
+		m.onMultiSubmit, m.onMultiID = nil, ""
+		if cb != nil && cbID == msg.ID {
+			return m, tea.Batch(toastCmd, cb(&m, msg))
+		}
 		return m, tea.Batch(toastCmd, m.handleMembershipSubmit(msg))
 
 	case multiselect.CancelledMsg:
+		m.onMultiSubmit, m.onMultiID = nil, ""
 		return m, toastCmd
 
 	case mutationDoneMsg:
@@ -1096,13 +1080,13 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.zones == nil {
 			return m, toastCmd
 		}
-		if msg.Button == tea.MouseRight && m.contextMenu.IsOpen() {
+		if msg.Button == tea.MouseRight && m.activeOverlay == overlayContextMenu {
 			if id, ok := m.zones.Hit(msg.X, msg.Y); ok && (id == "modal.contextmenu" || strings.HasPrefix(id, "contextmenu.")) {
-				m.contextMenu.Close()
+				m.closeAllOverlays()
 				return m, toastCmd
 			}
 			// Close and fall through so right-clicking another row re-targets in one click.
-			m.contextMenu.Close()
+			m.closeAllOverlays()
 		}
 		if handled, cmd := m.dispatchActiveModal(msg); handled {
 			return m, tea.Batch(toastCmd, cmd)
@@ -1127,7 +1111,12 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, toastCmd
 				case "header.auth":
 					if m.connected {
-						m.confirm.Open(confirmLogoutID, "Sign out?", "Revoke this session token and return to the login screen.")
+						m.openConfirm(confirmLogoutID, "Sign out?", "Revoke this session token and return to the login screen.", func(a *App, confirmed bool) tea.Cmd {
+							if !confirmed {
+								return nil
+							}
+							return a.logoutCmd()
+						})
 					} else {
 						m.mode = modeLogin
 					}
@@ -1215,20 +1204,20 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return next, tea.Batch(toastCmd, cmd)
 
 	default:
-		// Forward internal async/tick messages (such as loginResultMsg and
-		// textinput cursor blink messages) to the active input owner.
+		// Forward internal async/tick messages (such as textinput cursor blink
+		// messages) to the active input owner.
 		var cmds []tea.Cmd
 		if toastCmd != nil {
 			cmds = append(cmds, toastCmd)
 		}
 		switch {
-		case m.palette.IsOpen():
+		case m.activeOverlay == overlayPalette:
 			var cmd tea.Cmd
 			m.palette, cmd = m.palette.Update(msg, m.zones)
 			if cmd != nil {
 				cmds = append(cmds, cmd)
 			}
-		case m.form.IsOpen():
+		case m.activeOverlay == overlayForm:
 			var cmd tea.Cmd
 			m.form, cmd = m.form.Update(msg, m.zones)
 			if cmd != nil {
@@ -1249,11 +1238,6 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	}
-}
-
-func (m *App) openThemePicker() {
-	m.pickerSaved = m.themeName
-	m.picker.Open(m.themeName)
 }
 
 func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -1355,7 +1339,7 @@ func (m App) View() tea.View {
 		screen = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
-	if m.contextMenu.IsOpen() {
+	if m.activeOverlay == overlayContextMenu {
 		if box, ox, oy, ok := m.contextMenu.View(w, h, m.zones); ok {
 			screen = lipgloss.NewCompositor(
 				lipgloss.NewLayer(screen),

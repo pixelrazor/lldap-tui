@@ -9,10 +9,6 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/toast"
 )
 
-func (m *App) openCommandPalette() tea.Cmd {
-	return m.palette.Open(m.paletteCommands())
-}
-
 func (m *App) switchProfile(name string) tea.Cmd {
 	if err := m.opts.Config.SelectProfile(name); err != nil {
 		return m.toast.Show(err.Error(), toast.KindWarn, defaultToastWindow)
@@ -34,12 +30,7 @@ func (m *App) switchProfile(name string) tea.Cmd {
 	m.activeTab = TabUsers
 	m.errMsg = ""
 	m.draggingDivider = false
-	m.picker.Close()
-	m.confirm.Close()
-	m.form.Close()
-	m.multi.Close()
-	m.palette.Close()
-	m.contextMenu.Close()
+	m.closeAllOverlays()
 	m.logDrawer.Close()
 	m.filter.Clear()
 	m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil

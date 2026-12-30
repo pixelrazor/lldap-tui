@@ -103,7 +103,10 @@ func (m *App) openSetPasswordModal(userID string) tea.Cmd {
 		},
 	)
 
-	cmd := m.form.Open(formPasswordPrefix+target.ID, "Set Password: "+target.ID, "Update", fields)
+	formID := formPasswordPrefix + target.ID
+	cmd := m.openForm(formID, "Set Password: "+target.ID, "Update", fields, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handlePasswordFormSubmit(form.SubmitMsg{ID: formID, Values: vals})
+	})
 	m.form.SetFormValidator(validatePasswordMatch)
 	return cmd
 }

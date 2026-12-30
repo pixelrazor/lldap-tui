@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pixelrazor/lldap-tui/internal/auth"
 	_ "github.com/pixelrazor/lldap-tui/internal/avatar/codecs" // register BMP/TIFF/WebP avatar decoders
 	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
@@ -138,17 +139,12 @@ func main() {
 	if !*flagDemo && cfg.URL != "" {
 		timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 		if password := config.PasswordFromEnv(); cfg.Username != "" && password != "" {
-			client = lldap.NewClient(cfg.URL, lldap.WithTimeout(timeout))
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			var (
 				tokens   lldap.AuthTokens
 				loginErr error
 			)
-			if authMethod == config.AuthMethodSimple {
-				tokens, loginErr = client.Login(ctx, cfg.Username, password)
-			} else {
-				tokens, loginErr = client.LoginOPAQUE(ctx, cfg.Username, password)
-			}
+			client, tokens, loginErr = auth.Login(ctx, cfg.URL, cfg.Username, password, authMethod, timeout)
 			cancel()
 			if loginErr != nil {
 				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "auth_method", authMethod, "err", loginErr)
@@ -158,14 +154,7 @@ func main() {
 				sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
 				_ = store.Set(sctx, cfg.URL, cfg.Username, tokens.RefreshToken)
 				scancel()
-				url, user := cfg.URL, cfg.Username
-				client.SetOnTokenRefreshed(func(tok lldap.AuthTokens) {
-					if tok.RefreshToken != "" {
-						rctx, rcancel := context.WithTimeout(context.Background(), 3*time.Second)
-						defer rcancel()
-						_ = store.Set(rctx, url, user, tok.RefreshToken)
-					}
-				})
+				auth.AttachTokenRefreshCallback(client, store, cfg.URL, cfg.Username)
 				if cfgPath != "" {
 					if err := config.SaveConnection(cfgPath, cfg, cfg.URL, cfg.Username); err != nil {
 						tuiLog.Warn("failed to persist connection info", "err", err)

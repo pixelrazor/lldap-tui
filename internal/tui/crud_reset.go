@@ -71,10 +71,12 @@ func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
 }
 
 func (m *App) openResetStep1Form(url, username string) tea.Cmd {
-	cmd := m.form.Open(formResetStep1ID, "Reset Password (Step 1/2)", "Continue", []form.FieldSpec{
+	cmd := m.openForm(formResetStep1ID, "Reset Password (Step 1/2)", "Continue", []form.FieldSpec{
 		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
 		{Key: "username", Label: "Username or Email", Value: username, Placeholder: "alice or alice@example.com"},
 		{Key: "token", Label: "Reset Token (if you already have one)", Placeholder: "optional — skips email step", Password: true},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleResetFormSubmit(form.SubmitMsg{ID: formResetStep1ID, Values: vals})
 	})
 	m.form.SetFormValidator(func(vals map[string]string) error {
 		if strings.TrimSpace(vals["username"]) == "" && vals["token"] == "" {
@@ -86,11 +88,13 @@ func (m *App) openResetStep1Form(url, username string) tea.Cmd {
 }
 
 func (m *App) openResetStep2Form(url, token string) tea.Cmd {
-	cmd := m.form.Open(formResetStep2ID, "Reset Password (Step 2/2)", "Set New Password", []form.FieldSpec{
+	cmd := m.openForm(formResetStep2ID, "Reset Password (Step 2/2)", "Set New Password", []form.FieldSpec{
 		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
 		{Key: "token", Label: "Reset Token", Value: token, Placeholder: "token from email", Required: true, Password: true},
 		{Key: "new_password", Label: "New Password", Placeholder: "min 8 characters", Required: true, Password: true, Validate: validateNewPassword},
 		{Key: "confirm_password", Label: "Confirm Password", Placeholder: "repeat new password", Required: true, Password: true},
+	}, func(a *App, vals map[string]string) tea.Cmd {
+		return a.handleResetFormSubmit(form.SubmitMsg{ID: formResetStep2ID, Values: vals})
 	})
 	m.form.SetFormValidator(validatePasswordMatch)
 	return cmd

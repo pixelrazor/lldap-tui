@@ -7,24 +7,30 @@
 Current layout:
 
 ```text
-cmd/lldap-tui/            # Thin CLI entrypoint (flags, logging setup, program boot)
+cmd/lldap-tui/            # Thin CLI entrypoint (flags, logging setup, codec registration, program boot)
 internal/
-  config/                 # Persistent JSON config, defaults, env overrides
+  auth/                   # Shared login, cached refresh, refresh-token callback, and error formatting
+  avatar/                 # Stdlib-only image normalization, base64 JPEG encoding, and photo summaries
+    codecs/               # Optional x/image BMP/TIFF/WebP decoder registration (blank-imported by main)
+  config/                 # Persistent JSON config, atomic field-scoped updates, defaults, env overrides
   logging/                # charm.land/log/v2 setup (stderr CLI / file TUI sink)
-  session/                # Refresh token store (keyring + opt-in 0600 file / none)
-  lldap/                  # HTTP/GraphQL client, URL/HTTP safety (http_util.go), matching LLDAP schema.graphql
+  session/                # Refresh token store (keyring + opt-in atomic 0600 file / none)
+  lldap/                  # HTTP/GraphQL client, built-in attr helpers, URL/HTTP safety (http_util.go)
     opaque/               # Self-contained opaque-ke 0.7 client (ristretto255 + x/crypto/argon2 + stdlib crypto/hkdf)
   theme/                  # Semantic Palette, presets, JSON loader, Lip Gloss v2 Styles
   tui/                    # Bubble Tea v2 UI — see internal/tui/README.md for component catalog
     app.go                # Root Bubble Tea v2 model & coordinator
+    backend.go            # DirectoryBackend interface, LiveBackend, and thread-safe DemoBackend
+    commands.go           # Unified actionSpec registry (hotkeys, footer, context menu, command palette)
+    overlay.go            # Single-active-overlay coordinator & typed completion callbacks
     demo.go               # In-memory demo dataset
     crud_*.go             # Users, Groups/memberships, OPAQUE password & reset handlers
     self_service.go       # Non-admin self-service policy & helpers
     keys.go               # Global & contextual KeyMap implementing bubbles/v2/help.KeyMap
     messages.go           # Typed tea.Msg contracts across views & modals
     layout/               # Rect hit-zone registry for mouse click/hover/drag
-    components/           # confirm, filter, form, multiselect, themepicker, toast
-    views/                # directory, login, users, groups, schema
+    components/           # confirm, contextmenu, filter, form, logdrawer, multiselect, palette, themepicker, toast
+    views/                # directory, login (pure Elm), users, groups, schema
 ```
 
 New to Bubble Tea or The Elm Architecture? Read [docs/bubbletea-and-elm.md](bubbletea-and-elm.md) first. Looking for the per-component API, hit-zone IDs, and modal contract? See [`internal/tui/README.md`](../internal/tui/README.md).

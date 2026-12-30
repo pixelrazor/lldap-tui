@@ -361,7 +361,12 @@ func workspaceActionSpecs() []actionSpec {
 			InFooter: func(m App) bool { return inWorkspace(m) && m.isSelfService() },
 			Run: func(m *App) tea.Cmd {
 				if m.connected {
-					m.confirm.Open(confirmLogoutID, "Sign out?", "Revoke this session token and return to the login screen.")
+					m.openConfirm(confirmLogoutID, "Sign out?", "Revoke this session token and return to the login screen.", func(a *App, confirmed bool) tea.Cmd {
+						if !confirmed {
+							return nil
+						}
+						return a.logoutCmd()
+					})
 				} else {
 					m.mode = modeLogin
 				}
