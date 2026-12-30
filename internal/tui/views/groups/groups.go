@@ -15,6 +15,15 @@ func New(styles theme.Styles) directory.Model {
 	return directory.New("Groups", "No matching groups.", styles)
 }
 
+func isBuiltinGroupAttr(name string) bool {
+	switch name {
+	case "group_id", "display_name", "creation_date", "uuid":
+		return true
+	default:
+		return false
+	}
+}
+
 // BuildItems converts groups matching query into [directory.Item] rows.
 func BuildItems(groups []lldap.Group, query string) []directory.Item {
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -45,6 +54,16 @@ func BuildItems(groups []lldap.Group, query string) []directory.Item {
 				directory.Field{Key: "UUID", Value: g.UUID},
 				directory.Field{Key: "Members", Value: memberStr},
 			)
+			for _, attr := range g.Attributes {
+				if isBuiltinGroupAttr(attr.Name) {
+					continue
+				}
+				val := "—"
+				if len(attr.Value) > 0 {
+					val = strings.Join(attr.Value, ", ")
+				}
+				fields = append(fields, directory.Field{Key: attr.Name, Value: val})
+			}
 		}
 		items = append(items, directory.Item{
 			ID:     fmt.Sprintf("%d", g.ID),
