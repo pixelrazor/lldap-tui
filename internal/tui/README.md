@@ -62,7 +62,7 @@ Sub-views rendered beneath top chrome (header, tab bar, optional filter bar) rec
 | [`crud_users.go`](crud_users.go) | User create/edit/delete forms, changed-field-only `UpdateUser` patches, and demo handlers | `formUserCreateID`, `formUserEditID`, `confirmUserDelPrefix` |
 | [`crud_groups.go`](crud_groups.go) | Group CRUD (`lldap_*` protected-group guards) and unified bidirectional membership sync | `formGroupCreateID`, `formGroupEditPrefix`, `confirmGroupDelPrefix`, `multiUserPrefix`, `multiGroupPrefix` |
 | [`crud_schema.go`](crud_schema.go) | Custom schema attribute & LDAP object class CRUD with hardcoded/readonly guards | `formSchemaAttrCreateID`, `formSchemaClassCreateID`, `confirmSchemaAttrDelPrefix`, `confirmSchemaClassDelPrefix` |
-| [`crud_attributes.go`](crud_attributes.go) | Typed custom attribute editor (`STRING`, `INTEGER`, `DATE_TIME`, list) and local JPEG avatar upload/removal | `formUserAttrsPrefix`, `formGroupAttrsPrefix` |
+| [`crud_attributes.go`](crud_attributes.go) | Typed custom attribute editor (`STRING`, `INTEGER`, `DATE_TIME`, list) and avatar upload/removal (auto-converts PNG/GIF/WebP/BMP/TIFF to JPEG with white alpha compositing) | `formUserAttrsPrefix`, `formGroupAttrsPrefix` |
 | [`palette.go`](palette.go) | Context-aware Command Palette action list, dispatcher, and multi-server profile switcher | `openCommandPalette`, `executePaletteCommand`, `switchProfile` |
 | [`crud_password.go`](crud_password.go) | Role-aware password change modal (admin, password manager, self-service) and validators | `formPasswordPrefix` |
 | [`crud_reset.go`](crud_reset.go) | `/settings`-gated two-step email password reset flow (with skip-email token option) | `formResetStep1ID`, `formResetStep2ID` |

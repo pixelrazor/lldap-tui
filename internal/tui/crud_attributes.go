@@ -5,7 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	_ "image/gif" // register GIF decoder for image.Decode avatar auto-conversion
 	"image/jpeg"
+	_ "image/png" // register PNG decoder for image.Decode avatar auto-conversion
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +19,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	_ "golang.org/x/image/bmp"  // register BMP decoder for image.Decode avatar auto-conversion
+	_ "golang.org/x/image/tiff" // register TIFF decoder for image.Decode avatar auto-conversion
+	_ "golang.org/x/image/webp" // register WebP decoder for image.Decode avatar auto-conversion
 
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
@@ -23,7 +31,10 @@ import (
 const (
 	formUserAttrsPrefix  = "attrs.user:"
 	formGroupAttrsPrefix = "attrs.group:"
-	maxAvatarBytes       = 2 << 20 // 2 MiB
+	maxAvatarInputBytes  = 8 << 20 // 8 MiB raw input cap before JPEG encoding
+	maxAvatarBytes       = 2 << 20 // 2 MiB final JPEG cap
+	maxAvatarPixels      = 4096 * 4096
+	avatarJPEGQuality    = 90
 )
 
 func isManagedUserBuiltin(name string) bool {
@@ -54,7 +65,7 @@ func expandHomePath(p string) string {
 	return p
 }
 
-func loadJPEGAsBase64(path string) (string, error) {
+func loadImageAsJPEGBase64(path string) (string, error) {
 	resolved := expandHomePath(path)
 	if resolved == "" {
 		return "", fmt.Errorf("file path is required")
@@ -66,18 +77,50 @@ func loadJPEGAsBase64(path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("avatar path %q must be a regular file", path)
 	}
-	if info.Size() > maxAvatarBytes {
-		return "", fmt.Errorf("avatar file exceeds 2 MiB limit (%d bytes)", info.Size())
+	if info.Size() > maxAvatarInputBytes {
+		return "", fmt.Errorf("avatar file exceeds 8 MiB input limit (%d bytes)", info.Size())
 	}
-	// #nosec G304 -- path is explicitly supplied by the user for JPEG avatar upload.
+	// #nosec G304 -- path is explicitly supplied by the user for avatar upload.
 	data, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", fmt.Errorf("read avatar %q: %w", path, err)
 	}
-	if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
-		return "", fmt.Errorf("avatar file must be a valid JPEG: %w", err)
+
+	// Fast path: keep valid JPEGs untouched to avoid lossy re-encoding.
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if len(data) > maxAvatarBytes {
+			return "", fmt.Errorf("avatar JPEG exceeds 2 MiB limit (%d bytes)", len(data))
+		}
+		return base64.StdEncoding.EncodeToString(data), nil
 	}
-	return base64.StdEncoding.EncodeToString(data), nil
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("avatar file must be a valid image (JPEG, PNG, GIF, WebP, BMP, TIFF): %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxAvatarPixels {
+		return "", fmt.Errorf("avatar image dimensions %dx%d exceed maximum allowed size", cfg.Width, cfg.Height)
+	}
+
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("decode avatar image %q: %w", path, err)
+	}
+
+	// Composite onto opaque white so transparent PNG/GIF/WebP regions do not turn black.
+	bounds := src.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(dst, dst.Bounds(), src, bounds.Min, draw.Over)
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: avatarJPEGQuality}); err != nil {
+		return "", fmt.Errorf("encode avatar as JPEG: %w", err)
+	}
+	if buf.Len() > maxAvatarBytes {
+		return "", fmt.Errorf("converted avatar JPEG exceeds 2 MiB limit (%d bytes)", buf.Len())
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
 func parseAttributeInput(attr lldap.AttributeSchema, raw string) ([]string, error) {
@@ -116,7 +159,7 @@ func parseAttributeInput(attr lldap.AttributeSchema, raw string) ([]string, erro
 				return nil, fmt.Errorf("%s must be RFC 3339 or YYYY-MM-DD (got %q)", attr.Name, v)
 			}
 		case lldap.AttributeTypeJPEGPhoto:
-			b64, err := loadJPEGAsBase64(v)
+			b64, err := loadImageAsJPEGBase64(v)
 			if err != nil {
 				return nil, err
 			}
@@ -136,7 +179,7 @@ func placeholderForAttr(attr lldap.AttributeSchema) string {
 	case lldap.AttributeTypeDateTime:
 		base = "YYYY-MM-DD or RFC3339"
 	case lldap.AttributeTypeJPEGPhoto:
-		base = "path/to/photo.jpg (blank keeps)"
+		base = "path/to/image (jpg/png/gif/webp, blank keeps)"
 	default:
 		base = "value"
 	}
@@ -231,13 +274,13 @@ func (m *App) openUserAttributesForm(userID string) tea.Cmd {
 
 	fields = append(fields, form.FieldSpec{
 		Key:         "avatar_path",
-		Label:       "Avatar JPEG Path",
-		Placeholder: "/path/to/avatar.jpg (blank keeps)",
+		Label:       "Avatar Image Path",
+		Placeholder: "/path/to/image (jpg/png/gif/webp, blank keeps)",
 		Validate: func(s string) error {
 			if strings.TrimSpace(s) == "" {
 				return nil
 			}
-			_, err := loadJPEGAsBase64(s)
+			_, err := loadImageAsJPEGBase64(s)
 			return err
 		},
 	})
@@ -347,7 +390,7 @@ func (m *App) handleAttributesFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		var avatarPtr *string
 		clearAvatar := msg.Values["clear_avatar"] == "true"
 		if avatarPath := strings.TrimSpace(msg.Values["avatar_path"]); avatarPath != "" {
-			b64, loadErr := loadJPEGAsBase64(avatarPath)
+			b64, loadErr := loadImageAsJPEGBase64(avatarPath)
 			if loadErr != nil {
 				return m.toast.Show(loadErr.Error(), toast.KindError, defaultToastWindow)
 			}
