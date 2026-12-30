@@ -27,6 +27,7 @@ func (m *App) switchProfile(name string) tea.Cmd {
 
 	m.sessionGen++
 	m.opts.Client = nil
+	m.backend = nil
 	m.connected = false
 	m.claims = lldap.JWTClaims{}
 	m.mode = modeLogin

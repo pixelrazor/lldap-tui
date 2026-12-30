@@ -52,12 +52,12 @@ func TestPasswordModalOpenAndDemoSubmit(t *testing.T) {
 		t.Fatal("expected password modal to open on 'p'")
 	}
 
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID:     formPasswordPrefix + "admin",
 		Values: map[string]string{"new_password": "new-secret-password", "confirm_password": "new-secret-password"},
 	})
-	app = m.(App)
-	if app.statusMsg != "Password updated for admin (demo)" {
+	app = execCmds(t, m.(App), cmd)
+	if app.statusMsg != "Password updated for admin" {
 		t.Fatalf("unexpected statusMsg: %q", app.statusMsg)
 	}
 }

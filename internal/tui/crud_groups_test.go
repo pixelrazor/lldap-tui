@@ -44,11 +44,11 @@ func TestGroupsCRUDAndProtectedGuardDemoMode(t *testing.T) {
 	if !app.form.IsOpen() {
 		t.Fatal("expected create group form to open on 'n'")
 	}
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID:     formGroupCreateID,
 		Values: map[string]string{"display_name": "platform"},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	if len(app.rawGroups) != initial+1 {
 		t.Fatalf("expected %d groups after create, got %d", initial+1, len(app.rawGroups))
 	}
@@ -60,19 +60,19 @@ func TestGroupsCRUDAndProtectedGuardDemoMode(t *testing.T) {
 	if !app.form.IsOpen() {
 		t.Fatal("expected rename group form to open on ActivateMsg")
 	}
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd = app.Update(form.SubmitMsg{
 		ID:     formGroupEditPrefix + strconv.Itoa(createdID),
 		Values: map[string]string{"display_name": "sre"},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	g, ok := app.findGroup(createdID)
 	if !ok || g.DisplayName != "sre" {
 		t.Fatalf("expected renamed group 'sre', got %+v", g)
 	}
 
 	// Delete group.
-	m, _ = app.Update(confirm.ResultMsg{ID: confirmGroupDelPrefix + strconv.Itoa(createdID), Confirmed: true})
-	app = m.(App)
+	m, cmd = app.Update(confirm.ResultMsg{ID: confirmGroupDelPrefix + strconv.Itoa(createdID), Confirmed: true})
+	app = execCmds(t, m.(App), cmd)
 	if _, ok := app.findGroup(createdID); ok {
 		t.Fatal("expected deleted group to be removed")
 	}
@@ -93,11 +93,11 @@ func TestBidirectionalMembershipSyncDemoMode(t *testing.T) {
 	}
 
 	// Add admin to group 2 (developers).
-	m, _ = app.Update(multiselect.SubmitMsg{
+	m, cmd := app.Update(multiselect.SubmitMsg{
 		ID:    multiUserPrefix + "admin",
 		Added: []string{"2"},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	admin, _ := app.findUser("admin")
 	devs, _ := app.findGroup(2)
 	var adminHasDevs, devsHasAdmin bool
@@ -116,11 +116,11 @@ func TestBidirectionalMembershipSyncDemoMode(t *testing.T) {
 	}
 
 	// Remove admin from group 2 from Groups side.
-	m, _ = app.Update(multiselect.SubmitMsg{
+	m, cmd = app.Update(multiselect.SubmitMsg{
 		ID:      multiGroupPrefix + "2",
 		Removed: []string{"admin"},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	admin, _ = app.findUser("admin")
 	devs, _ = app.findGroup(2)
 	for _, g := range admin.Groups {

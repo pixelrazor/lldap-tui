@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -175,17 +176,20 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 	app := newDemoApp()
 	jpgPath := writeTempJPEG(t)
 
-	// Add a custom list integer schema attribute so we can test editing it.
-	app.rawSchema.UserSchema.Attributes = append(app.rawSchema.UserSchema.Attributes, lldap.AttributeSchema{
+	// Add a custom list integer schema attribute via DemoBackend so refreshes keep it.
+	if err := app.backend.AddAttribute(context.Background(), "user", lldap.AddAttributeInput{
 		Name:          "ports",
 		AttributeType: lldap.AttributeTypeInteger,
 		IsList:        true,
 		IsVisible:     true,
 		IsEditable:    true,
-	})
+	}); err != nil {
+		t.Fatalf("AddAttribute(ports) failed: %v", err)
+	}
+	app = execCmds(t, app, app.fetchDataCmd())
 
 	// Update alice's department, ports list, and upload a real JPEG avatar.
-	m, _ := app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID: formUserAttrsPrefix + "alice",
 		Values: map[string]string{
 			"attr.department": "Platform",
@@ -193,7 +197,7 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 			"avatar_path":     jpgPath,
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 
 	alice, ok := app.findUser("alice")
 	if !ok {
@@ -238,7 +242,7 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 	}
 
 	// Clear avatar and remove department attribute.
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd = app.Update(form.SubmitMsg{
 		ID: formUserAttrsPrefix + "alice",
 		Values: map[string]string{
 			"attr.department": "",
@@ -246,7 +250,7 @@ func TestUserAttributesAndAvatarUploadAndClear(t *testing.T) {
 			"clear_avatar":    "true",
 		},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 	alice, _ = app.findUser("alice")
 	if alice.Avatar != "" {
 		t.Fatal("expected alice avatar to be cleared")
@@ -260,30 +264,35 @@ func TestCustomJPEGPhotoSummaryAndClearCheckbox(t *testing.T) {
 	app := newDemoApp()
 	jpgPath := writeTempJPEG(t)
 
-	app.rawSchema.UserSchema.Attributes = append(app.rawSchema.UserSchema.Attributes, lldap.AttributeSchema{
+	if err := app.backend.AddAttribute(context.Background(), "user", lldap.AddAttributeInput{
 		Name:          "badge_photo",
 		AttributeType: lldap.AttributeTypeJPEGPhoto,
 		IsVisible:     true,
 		IsEditable:    true,
-	})
-	app.rawSchema.GroupSchema.Attributes = append(app.rawSchema.GroupSchema.Attributes, lldap.AttributeSchema{
+	}); err != nil {
+		t.Fatalf("AddAttribute(badge_photo) failed: %v", err)
+	}
+	if err := app.backend.AddAttribute(context.Background(), "group", lldap.AddAttributeInput{
 		Name:          "logo",
 		AttributeType: lldap.AttributeTypeJPEGPhoto,
 		IsVisible:     true,
 		IsEditable:    false,
-	})
+	}); err != nil {
+		t.Fatalf("AddAttribute(logo) failed: %v", err)
+	}
+	app = execCmds(t, app, app.fetchDataCmd())
 
 	// Upload custom JPEG_PHOTO for user alice and group developers (ID 2).
-	m, _ := app.Update(form.SubmitMsg{
+	m, cmd := app.Update(form.SubmitMsg{
 		ID:     formUserAttrsPrefix + "alice",
 		Values: map[string]string{"attr.badge_photo": jpgPath},
 	})
-	app = m.(App)
-	m, _ = app.Update(form.SubmitMsg{
+	app = execCmds(t, m.(App), cmd)
+	m, cmd = app.Update(form.SubmitMsg{
 		ID:     formGroupAttrsPrefix + "2",
 		Values: map[string]string{"attr.logo": jpgPath},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 
 	// Detail views summarize custom JPEG_PHOTO attributes and never dump raw base64.
 	alice, _ := app.findUser("alice")
@@ -343,16 +352,16 @@ func TestCustomJPEGPhotoSummaryAndClearCheckbox(t *testing.T) {
 	app.form.Close()
 
 	// Clear both custom JPEG_PHOTO attributes cleanly.
-	m, _ = app.Update(form.SubmitMsg{
+	m, cmd = app.Update(form.SubmitMsg{
 		ID:     formUserAttrsPrefix + "alice",
 		Values: map[string]string{"attr.badge_photo": "", "clear.badge_photo": "true"},
 	})
-	app = m.(App)
-	m, _ = app.Update(form.SubmitMsg{
+	app = execCmds(t, m.(App), cmd)
+	m, cmd = app.Update(form.SubmitMsg{
 		ID:     formGroupAttrsPrefix + "2",
 		Values: map[string]string{"attr.logo": "", "clear.logo": "true"},
 	})
-	app = m.(App)
+	app = execCmds(t, m.(App), cmd)
 
 	alice, _ = app.findUser("alice")
 	if _, exists := attrValuesMap(alice.Attributes)["badge_photo"]; exists {

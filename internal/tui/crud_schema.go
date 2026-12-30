@@ -176,80 +176,14 @@ func (m *App) handleSchemaFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			IsVisible:     msg.Values["is_visible"] == "true",
 			IsEditable:    isEditable,
 		}
-		if m.isDemo() {
-			if m.rawSchema == nil {
-				m.rawSchema = &lldap.Schema{}
-			}
-			if _, exists := m.findSchemaAttr(scope, input.Name); exists {
-				return m.toast.Show(fmt.Sprintf("Attribute %s.%s already exists", scope, input.Name), toast.KindError, defaultToastWindow)
-			}
-			list := m.schemaListForScope(scope)
-			list.Attributes = append(list.Attributes, lldap.AttributeSchema{
-				Name:          input.Name,
-				AttributeType: input.AttributeType,
-				IsList:        input.IsList,
-				IsVisible:     input.IsVisible,
-				IsEditable:    input.IsEditable,
-			})
-			m.refreshViewItems()
-			return m.notifyInfo(fmt.Sprintf("Added %s attribute %s", scope, input.Name))
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var err error
-			if scope == "group" {
-				err = client.AddGroupAttribute(ctx, input)
-			} else {
-				err = client.AddUserAttribute(ctx, input)
-			}
-			return mutationDoneMsg{
-				summary:    fmt.Sprintf("Added %s attribute %s", scope, input.Name),
-				err:        err,
-				refresh:    err == nil,
-				sessionGen: gen,
-			}
-		}
+		return m.runMutation(fmt.Sprintf("Added %s attribute %s", scope, input.Name), true, func(ctx context.Context, b DirectoryBackend) error {
+			return b.AddAttribute(ctx, scope, input)
+		})
 
 	case formSchemaClassCreateID:
-		if m.isDemo() {
-			if m.rawSchema == nil {
-				m.rawSchema = &lldap.Schema{}
-			}
-			if _, exists := m.findSchemaObjectClass(scope, name); exists {
-				return m.toast.Show(fmt.Sprintf("Object class %q already exists on %s schema", name, scope), toast.KindError, defaultToastWindow)
-			}
-			list := m.schemaListForScope(scope)
-			list.ExtraLdapObjectClasses = append(list.ExtraLdapObjectClasses, name)
-			list.LdapObjectClasses = append(list.LdapObjectClasses, lldap.ObjectClassInfo{
-				ObjectClass: name,
-				IsHardcoded: false,
-			})
-			m.refreshViewItems()
-			return m.notifyInfo(fmt.Sprintf("Added %s object class %s", scope, name))
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var err error
-			if scope == "group" {
-				err = client.AddGroupObjectClass(ctx, name)
-			} else {
-				err = client.AddUserObjectClass(ctx, name)
-			}
-			return mutationDoneMsg{
-				summary:    fmt.Sprintf("Added %s object class %s", scope, name),
-				err:        err,
-				refresh:    err == nil,
-				sessionGen: gen,
-			}
-		}
+		return m.runMutation(fmt.Sprintf("Added %s object class %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+			return b.AddObjectClass(ctx, scope, name)
+		})
 	}
 	return nil
 }
@@ -272,53 +206,12 @@ func (m *App) handleSchemaDeleteConfirm(confirmID string) tea.Cmd {
 	}
 	scope, name := parts[0], parts[1]
 
-	if m.isDemo() {
-		list := m.schemaListForScope(scope)
-		if list == nil {
-			return nil
-		}
-		if kind == "attr" {
-			list.Attributes = slices.DeleteFunc(list.Attributes, func(a lldap.AttributeSchema) bool {
-				return a.Name == name
-			})
-			m.refreshViewItems()
-			return m.notifyInfo(fmt.Sprintf("Deleted %s attribute %s", scope, name))
-		}
-		list.ExtraLdapObjectClasses = slices.DeleteFunc(list.ExtraLdapObjectClasses, func(c string) bool {
-			return c == name
+	if kind == "attr" {
+		return m.runMutation(fmt.Sprintf("Deleted %s attribute %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+			return b.DeleteAttribute(ctx, scope, name)
 		})
-		list.LdapObjectClasses = slices.DeleteFunc(list.LdapObjectClasses, func(oc lldap.ObjectClassInfo) bool {
-			return oc.ObjectClass == name
-		})
-		m.refreshViewItems()
-		return m.notifyInfo(fmt.Sprintf("Removed %s object class %s", scope, name))
 	}
-
-	client := m.opts.Client
-	timeout := m.requestTimeout()
-	gen := m.sessionGen
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		var (
-			err     error
-			summary string
-		)
-		if kind == "attr" {
-			summary = fmt.Sprintf("Deleted %s attribute %s", scope, name)
-			if scope == "group" {
-				err = client.DeleteGroupAttribute(ctx, name)
-			} else {
-				err = client.DeleteUserAttribute(ctx, name)
-			}
-		} else {
-			summary = fmt.Sprintf("Removed %s object class %s", scope, name)
-			if scope == "group" {
-				err = client.DeleteGroupObjectClass(ctx, name)
-			} else {
-				err = client.DeleteUserObjectClass(ctx, name)
-			}
-		}
-		return mutationDoneMsg{summary: summary, err: err, refresh: err == nil, sessionGen: gen}
-	}
+	return m.runMutation(fmt.Sprintf("Removed %s object class %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+		return b.DeleteObjectClass(ctx, scope, name)
+	})
 }
