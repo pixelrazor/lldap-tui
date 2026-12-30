@@ -306,3 +306,115 @@ func TestParseJWTClaims(t *testing.T) {
 		t.Fatal("expected error for malformed JWT")
 	}
 }
+
+func TestUpdateDeleteAndGroupDetailsMutations(t *testing.T) {
+	seen := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "updateUser"):
+			user, ok := req.Variables["user"].(map[string]any)
+			if !ok || user["id"] != "alice" || user["displayName"] != "Alice Updated" {
+				t.Fatalf("unexpected updateUser vars: %+v", req.Variables)
+			}
+			seen["updateUser"] = true
+			_, _ = w.Write([]byte(`{"data":{"updateUser":{"ok":true}}}`))
+		case strings.Contains(req.Query, "updateGroup"):
+			group, ok := req.Variables["group"].(map[string]any)
+			if !ok || group["id"] != float64(2) || group["displayName"] != "engineers" {
+				t.Fatalf("unexpected updateGroup vars: %+v", req.Variables)
+			}
+			seen["updateGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"updateGroup":{"ok":true}}}`))
+		case strings.Contains(req.Query, "createGroupWithDetails"):
+			request, ok := req.Variables["request"].(map[string]any)
+			if !ok || request["displayName"] != "platform" {
+				t.Fatalf("unexpected createGroupWithDetails vars: %+v", req.Variables)
+			}
+			seen["createGroupWithDetails"] = true
+			_, _ = w.Write([]byte(`{"data":{"createGroupWithDetails":{"id":9,"displayName":"platform"}}}`))
+		case strings.Contains(req.Query, "deleteUser"):
+			if req.Variables["userId"] != "bob" {
+				t.Fatalf("unexpected deleteUser vars: %+v", req.Variables)
+			}
+			seen["deleteUser"] = true
+			_, _ = w.Write([]byte(`{"data":{"deleteUser":{"ok":true}}}`))
+		case strings.Contains(req.Query, "deleteGroup"):
+			if req.Variables["groupId"] != float64(9) {
+				t.Fatalf("unexpected deleteGroup vars: %+v", req.Variables)
+			}
+			seen["deleteGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"deleteGroup":{"ok":true}}}`))
+		case strings.Contains(req.Query, "removeUserFromGroup"):
+			if req.Variables["userId"] != "alice" || req.Variables["groupId"] != float64(2) {
+				t.Fatalf("unexpected removeUserFromGroup vars: %+v", req.Variables)
+			}
+			seen["removeUserFromGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"removeUserFromGroup":{"ok":true}}}`))
+		default:
+			t.Fatalf("unexpected mutation: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, WithToken("tok"))
+	ctx := context.Background()
+
+	display := "Alice Updated"
+	if err := client.UpdateUser(ctx, UpdateUserInput{ID: "alice", DisplayName: &display}); err != nil {
+		t.Fatalf("UpdateUser failed: %v", err)
+	}
+	groupName := "engineers"
+	if err := client.UpdateGroup(ctx, UpdateGroupInput{ID: 2, DisplayName: &groupName}); err != nil {
+		t.Fatalf("UpdateGroup failed: %v", err)
+	}
+	g, err := client.CreateGroupWithDetails(ctx, CreateGroupInput{DisplayName: "platform"})
+	if err != nil {
+		t.Fatalf("CreateGroupWithDetails failed: %v", err)
+	}
+	if g.ID != 9 || g.DisplayName != "platform" {
+		t.Fatalf("unexpected group returned: %+v", g)
+	}
+	if err := client.DeleteUser(ctx, "bob"); err != nil {
+		t.Fatalf("DeleteUser failed: %v", err)
+	}
+	if err := client.DeleteGroup(ctx, 9); err != nil {
+		t.Fatalf("DeleteGroup failed: %v", err)
+	}
+	if err := client.RemoveUserFromGroup(ctx, "alice", 2); err != nil {
+		t.Fatalf("RemoveUserFromGroup failed: %v", err)
+	}
+
+	for _, name := range []string{"updateUser", "updateGroup", "createGroupWithDetails", "deleteUser", "deleteGroup", "removeUserFromGroup"} {
+		if !seen[name] {
+			t.Fatalf("expected mutation %q to be called", name)
+		}
+	}
+}
+
+func TestIsProtectedGroup(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"lldap_admin", true},
+		{"lldap_password_manager", true},
+		{"LLDAP_STRICT_READONLY", true},
+		{" lldap_custom ", true},
+		{"developers", false},
+		{"my_lldap_group", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := IsProtectedGroup(tc.name); got != tc.want {
+			t.Errorf("IsProtectedGroup(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
