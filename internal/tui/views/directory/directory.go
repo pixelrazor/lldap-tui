@@ -16,7 +16,13 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
 )
 
-const doubleClickWindow = 400 * time.Millisecond
+const (
+	doubleClickWindow = 400 * time.Millisecond
+	detailMinKeyWidth = 14
+	detailMaxKeyWidth = 32
+	detailMinValWidth = 18
+	detailKeyGap      = 2
+)
 
 // Field represents a single key-value entry in the detail pane.
 type Field struct {
@@ -242,7 +248,7 @@ func (m Model) View(width, height, originY int, splitRatio float64, dividerHover
 
 		listContent := lipgloss.NewStyle().MaxHeight(innerMaxH).Render(m.renderList(listWidth-4, innerRows, 2, originY+3, zones))
 		detailInnerW := max(detailWidth-4, 10)
-		detailContent := lipgloss.NewStyle().Width(detailInnerW).MaxHeight(innerMaxH).Render(m.renderDetail(innerRows))
+		detailContent := lipgloss.NewStyle().Width(detailInnerW).MaxHeight(innerMaxH).Render(m.renderDetail(detailInnerW, innerRows))
 
 		listPane := m.styles.PanelFocused.Width(listWidth).Height(height).Render(listContent)
 		detailPane := m.styles.Panel.Width(detailWidth).Height(height).Render(detailContent)
@@ -327,10 +333,22 @@ func (m Model) renderList(innerWidth, visibleRows, rowX, rowStartY int, zones *l
 	return b.String()
 }
 
-func (m Model) renderDetail(visibleRows int) string {
+func (m Model) renderDetail(innerWidth, visibleRows int) string {
 	item, ok := m.Selected()
 	if !ok {
 		return m.styles.Muted.Render("Select an item to inspect details.")
+	}
+
+	maxInlineKeyW := min(detailMaxKeyWidth, innerWidth-detailMinValWidth)
+	keyColW := 0
+	if maxInlineKeyW >= detailMinKeyWidth {
+		keyColW = detailMinKeyWidth
+		// Scan all fields (not just the visible slice) so scrolling never shifts column alignment.
+		for _, f := range item.Fields {
+			if needed := lipgloss.Width(f.Key) + detailKeyGap; needed <= maxInlineKeyW && needed > keyColW {
+				keyColW = needed
+			}
+		}
 	}
 
 	var b strings.Builder
@@ -341,8 +359,18 @@ func (m Model) renderDetail(visibleRows int) string {
 	end := min(start+visibleRows, len(item.Fields))
 	fields := item.Fields[start:end]
 	for idx, f := range fields {
-		b.WriteString(m.styles.DetailKey.Render(f.Key))
-		b.WriteString(m.styles.DetailValue.Render(f.Value))
+		if keyColW > 0 && lipgloss.Width(f.Key)+detailKeyGap <= keyColW {
+			valColW := max(innerWidth-keyColW, 1)
+			keyCell := m.styles.DetailKey.Width(keyColW).Render(f.Key)
+			valCell := m.styles.DetailValue.Width(valColW).Render(f.Value)
+			b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, keyCell, valCell))
+		} else {
+			keyLine := m.styles.DetailKey.Width(innerWidth).Render(f.Key)
+			valLine := lipgloss.JoinHorizontal(lipgloss.Top, "  ", m.styles.DetailValue.Width(max(innerWidth-2, 1)).Render(f.Value))
+			b.WriteString(keyLine)
+			b.WriteByte('\n')
+			b.WriteString(valLine)
+		}
 		if idx < len(fields)-1 {
 			b.WriteByte('\n')
 		}
