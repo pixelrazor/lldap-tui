@@ -176,3 +176,22 @@ func Save(path string, cfg Config) error {
 	}
 	return nil
 }
+
+// SaveConnection persists url and username to path via [Save].
+// If path already exists and loads cleanly, its existing fields are preserved
+// so transient CLI flag overrides (such as --theme or --no-mouse) are not
+// written to disk. Otherwise fallback is used as the initial [Config].
+func SaveConnection(path string, fallback Config, url, username string) error {
+	if path == "" {
+		return errors.New("config path must not be empty")
+	}
+	toSave := fallback
+	if _, err := os.Stat(path); err == nil {
+		if onDisk, loadErr := Load(path); loadErr == nil {
+			toSave = onDisk
+		}
+	}
+	toSave.URL = url
+	toSave.Username = username
+	return Save(path, toSave)
+}

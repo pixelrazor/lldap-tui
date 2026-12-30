@@ -130,6 +130,19 @@ func main() {
 				sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
 				_ = store.Set(sctx, cfg.URL, cfg.Username, tokens.RefreshToken)
 				scancel()
+				url, user := cfg.URL, cfg.Username
+				client.SetOnTokenRefreshed(func(tok lldap.AuthTokens) {
+					if tok.RefreshToken != "" {
+						rctx, rcancel := context.WithTimeout(context.Background(), 3*time.Second)
+						defer rcancel()
+						_ = store.Set(rctx, url, user, tok.RefreshToken)
+					}
+				})
+				if cfgPath != "" {
+					if err := config.SaveConnection(cfgPath, cfg, cfg.URL, cfg.Username); err != nil {
+						tuiLog.Warn("failed to persist connection info", "err", err)
+					}
+				}
 			}
 			tuiLog.Info("authenticated via environment credentials", "url", cfg.URL, "user", cfg.Username)
 		}

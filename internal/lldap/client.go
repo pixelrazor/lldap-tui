@@ -113,6 +113,20 @@ func (c *Client) ClearTokens() {
 	c.refreshToken = ""
 }
 
+// SetOnTokenRefreshed updates the callback invoked whenever [Client.Refresh]
+// obtains updated [AuthTokens].
+func (c *Client) SetOnTokenRefreshed(fn func(AuthTokens)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onTokenRefreshed = fn
+}
+
+func (c *Client) tokenRefreshCallback() func(AuthTokens) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.onTokenRefreshed
+}
+
 // Token returns the currently stored bearer token.
 func (c *Client) Token() string {
 	c.mu.RLock()
@@ -194,8 +208,8 @@ func (c *Client) Refresh(ctx context.Context) (AuthTokens, error) {
 	}
 
 	c.SetTokens(tokens)
-	if c.onTokenRefreshed != nil {
-		c.onTokenRefreshed(tokens)
+	if cb := c.tokenRefreshCallback(); cb != nil {
+		cb(tokens)
 	}
 	return tokens, nil
 }

@@ -220,7 +220,11 @@ func NewApp(opts Options) App {
 		app.enterDemoMode()
 	default:
 		app.pendingAuth = opts.Config.URL != "" && opts.Config.Username != "" && opts.SessionStore.Policy() != session.PolicyNone
-		app.statusMsg = "Sign in to connect to LLDAP, or choose Demo Mode"
+		if app.pendingAuth {
+			app.statusMsg = "Restoring saved session for " + opts.Config.Username + "..."
+		} else {
+			app.statusMsg = "Sign in to connect to LLDAP, or choose Demo Mode"
+		}
 	}
 
 	return app
@@ -286,6 +290,31 @@ func (m *App) persistTheme(name string) {
 	if err := config.Save(m.opts.ConfigPath, m.opts.Config); err != nil && m.opts.Logger != nil {
 		m.opts.Logger.Warn("failed to persist theme", "err", err)
 	}
+}
+
+func (m *App) persistConnection(url, username string) {
+	m.opts.Config.URL = url
+	m.opts.Config.Username = username
+	if m.opts.ConfigPath == "" {
+		return
+	}
+	if err := config.SaveConnection(m.opts.ConfigPath, m.opts.Config, url, username); err != nil && m.opts.Logger != nil {
+		m.opts.Logger.Warn("failed to persist connection info", "err", err)
+	}
+}
+
+func (m *App) attachTokenRefreshCallback(client *lldap.Client, url, username string) {
+	if client == nil || m.opts.SessionStore.Policy() == session.PolicyNone {
+		return
+	}
+	store := m.opts.SessionStore
+	client.SetOnTokenRefreshed(func(tok lldap.AuthTokens) {
+		if tok.RefreshToken != "" {
+			sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer scancel()
+			_ = store.Set(sctx, url, username, tok.RefreshToken)
+		}
+	})
 }
 
 func (m *App) activeView() *directory.Model {
@@ -491,9 +520,13 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingAuth = false
 		if msg.err != nil {
+			m.statusMsg = "Sign in to connect to LLDAP, or choose Demo Mode"
 			if errors.Is(msg.err, session.ErrKeyringUnavailable) {
 				m.storageHint = "OS keyring unavailable — set token_storage=\"file\" to persist."
 				m.loginView.SetStorageInfo(m.opts.SessionStore.Policy(), m.storageHint)
+			} else if !errors.Is(msg.err, session.ErrNotFound) {
+				m.statusMsg = "Saved session could not be restored — please sign in"
+				m.loginView.SetNotice("Saved session expired or server unreachable — please sign in.", true)
 			}
 			if m.opts.Logger != nil {
 				m.opts.Logger.Debug("cached session refresh skipped", "err", msg.err)
@@ -502,22 +535,29 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.sessionGen++
 		m.opts.Client = msg.client
+		m.currentURL = m.opts.Config.URL
 		m.connected = true
 		m.mode = modeWorkspace
 		m.claims = lldap.JWTClaims{}
 		if parsed, err := lldap.ParseJWTClaims(msg.tokens.Token); err == nil {
 			m.claims = parsed
-			m.currentUser = parsed.User
+			if parsed.User != "" {
+				m.currentUser = parsed.User
+			}
+		}
+		if m.currentUser == "" {
+			m.currentUser = m.opts.Config.Username
 		}
 		if !m.isAdmin() {
 			m.activeTab = TabUsers
 		}
 		m.statusMsg = "Restored session for " + m.currentUser
-		return m, tea.Batch(toastCmd, m.fetchDataCmd())
+		return m, tea.Batch(toastCmd, m.toast.Show("Restored session for "+m.currentUser, toast.KindInfo, defaultToastWindow), m.fetchDataCmd())
 
 	case login.SuccessMsg:
 		m.sessionGen++
 		m.pendingAuth = false
+		prevURL, prevUser := m.opts.Config.URL, m.opts.Config.Username
 		m.opts.Client = msg.Client
 		m.currentURL = msg.URL
 		m.currentUser = msg.Username
@@ -531,21 +571,41 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.isAdmin() {
 			m.activeTab = TabUsers
 		}
+		m.persistConnection(msg.URL, msg.Username)
 		var cmds []tea.Cmd
 		if toastCmd != nil {
 			cmds = append(cmds, toastCmd)
 		}
-		if msg.Remember && msg.Tokens.RefreshToken != "" {
+		switch {
+		case msg.Remember && msg.Tokens.RefreshToken != "":
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			err := m.opts.SessionStore.Set(ctx, msg.URL, msg.Username, msg.Tokens.RefreshToken)
+			if err == nil {
+				if prevURL != "" && prevUser != "" && (prevURL != msg.URL || prevUser != msg.Username) {
+					_ = m.opts.SessionStore.Delete(ctx, prevURL, prevUser)
+				}
+				m.attachTokenRefreshCallback(msg.Client, msg.URL, msg.Username)
+			}
 			cancel()
 			if errors.Is(err, session.ErrKeyringUnavailable) {
-				m.storageHint = "OS keyring unavailable — session kept in memory."
+				m.storageHint = "OS keyring unavailable — set token_storage=\"file\" in config.json to persist."
 				m.loginView.SetStorageInfo(m.opts.SessionStore.Policy(), m.storageHint)
 				cmds = append(cmds, m.toast.Show(m.storageHint, toast.KindWarn, defaultToastWindow))
 			} else if err != nil && m.opts.Logger != nil {
 				m.opts.Logger.Warn("failed to store refresh token", "err", err)
 			}
+		case !msg.Remember && m.opts.SessionStore.Policy() != session.PolicyNone:
+			store := m.opts.SessionStore
+			url, user := msg.URL, msg.Username
+			cmds = append(cmds, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = store.Delete(ctx, url, user)
+				if prevURL != "" && prevUser != "" && (prevURL != url || prevUser != user) {
+					_ = store.Delete(ctx, prevURL, prevUser)
+				}
+				return nil
+			})
 		}
 		if m.opts.Logger != nil {
 			m.opts.Logger.Info("entered workspace after login", "url", msg.URL, "user", msg.Username, "remember", msg.Remember)
