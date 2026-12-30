@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -72,11 +71,17 @@ type Client struct {
 var _ AuthProvider = (*Client)(nil)
 
 // NewClient creates a new [Client] targeting baseURL with the provided [Option]s.
+// By default, HTTP redirects are disabled ([http.ErrUseLastResponse]) so
+// Authorization and refresh-token headers are never forwarded across origins
+// or downgraded from HTTPS to HTTP.
 func NewClient(baseURL string, opts ...Option) *Client {
 	c := &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		httpClient: &http.Client{
 			Timeout: defaultClientTimeout,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 	for _, opt := range opts {
@@ -159,13 +164,13 @@ func (c *Client) Login(ctx context.Context, username, password string) (AuthToke
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return AuthTokens{}, fmt.Errorf("read login response: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AuthTokens{}, fmt.Errorf("login failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return AuthTokens{}, fmt.Errorf("login failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
 	}
 
 	var tokens AuthTokens
@@ -197,13 +202,13 @@ func (c *Client) Refresh(ctx context.Context) (AuthTokens, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return AuthTokens{}, fmt.Errorf("read refresh response: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AuthTokens{}, fmt.Errorf("refresh failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return AuthTokens{}, fmt.Errorf("refresh failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
 	}
 
 	var tokens AuthTokens
@@ -245,8 +250,8 @@ func (c *Client) Logout(ctx context.Context) error {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("logout failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		respBody, _ := readBounded(resp.Body, maxErrorTextBytes)
+		return fmt.Errorf("logout failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
 	}
 	return nil
 }
@@ -264,12 +269,12 @@ func (c *Client) GetSettings(ctx context.Context) (ServerSettings, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return ServerSettings{}, fmt.Errorf("read settings response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ServerSettings{}, fmt.Errorf("settings failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return ServerSettings{}, fmt.Errorf("settings failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
 	}
 
 	var settings ServerSettings
@@ -316,7 +321,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return fmt.Errorf("read graphql response: %w", err)
 	}
@@ -328,7 +333,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("graphql request failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return fmt.Errorf("graphql request failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
 	}
 
 	var envelope struct {

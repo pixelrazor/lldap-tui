@@ -6,11 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"strings"
+	"time"
 
 	"github.com/pixelrazor/lldap-tui/internal/lldap/opaque"
 )
@@ -24,6 +23,7 @@ type PasswordResetTokenInfo struct {
 // LoginOPAQUE authenticates using the 3-step OPAQUE protocol over
 // /auth/opaque/login/{start,finish} without sending the password over the wire.
 // On success, the returned [AuthTokens] are stored on the [Client].
+// Note: OPAQUE does not replace TLS; callers should use https:// for remote servers.
 func (c *Client) LoginOPAQUE(ctx context.Context, username, password string) (AuthTokens, error) {
 	tokens, err := c.opaqueLogin(ctx, username, password)
 	if err != nil {
@@ -34,10 +34,23 @@ func (c *Client) LoginOPAQUE(ctx context.Context, username, password string) (Au
 }
 
 // VerifyPassword runs an OPAQUE login handshake to confirm username/password
-// without modifying the [Client]'s currently stored session tokens.
+// without modifying the [Client]'s currently stored session tokens. On success,
+// the temporary server session is revoked via [Client.Logout].
 func (c *Client) VerifyPassword(ctx context.Context, username, password string) error {
-	_, err := c.opaqueLogin(ctx, username, password)
-	return err
+	tokens, err := c.opaqueLogin(ctx, username, password)
+	if err != nil {
+		return err
+	}
+	temp := NewClient(
+		c.baseURL,
+		WithHTTPClient(c.httpClient),
+		WithToken(tokens.Token),
+		WithRefreshToken(tokens.RefreshToken),
+	)
+	logoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = temp.Logout(logoutCtx)
+	return nil
 }
 
 func (c *Client) opaqueLogin(ctx context.Context, username, password string) (AuthTokens, error) {
@@ -68,6 +81,8 @@ func (c *Client) opaqueLogin(ctx context.Context, username, password string) (Au
 	if err != nil {
 		return AuthTokens{}, fmt.Errorf("opaque login finish: %w", err)
 	}
+	defer clear(finishRes.SessionKey)
+	defer clear(finishRes.ExportKey)
 
 	var tokens AuthTokens
 	err = c.postJSON(ctx, "/auth/opaque/login/finish", "", map[string]string{
@@ -81,14 +96,24 @@ func (c *Client) opaqueLogin(ctx context.Context, username, password string) (Au
 }
 
 // SetPassword sets newPassword for username using OPAQUE registration with the
-// [Client]'s current bearer token.
+// [Client]'s current bearer token, retrying once via [Client.Refresh] on HTTP 401.
 func (c *Client) SetPassword(ctx context.Context, username, newPassword string) error {
-	return c.SetPasswordWithToken(ctx, c.Token(), username, newPassword)
+	err := c.SetPasswordWithToken(ctx, c.Token(), username, newPassword)
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusUnauthorized && c.RefreshToken() != "" {
+		if _, refreshErr := c.Refresh(ctx); refreshErr == nil {
+			return c.SetPasswordWithToken(ctx, c.Token(), username, newPassword)
+		}
+	}
+	return err
 }
 
 // SetPasswordWithToken sets newPassword for username using OPAQUE registration
 // authorized by bearerToken (used for both admin resets and email reset tokens).
 func (c *Client) SetPasswordWithToken(ctx context.Context, bearerToken, username, newPassword string) error {
+	if bearerToken == "" {
+		return errors.New("opaque register: bearer token is required")
+	}
 	startReqBytes, regState, err := opaque.StartRegistration([]byte(newPassword), rand.Reader)
 	if err != nil {
 		return fmt.Errorf("opaque register start: %w", err)
@@ -139,7 +164,10 @@ func (c *Client) ChangeOwnPassword(ctx context.Context, username, oldPassword, n
 // RequestPasswordReset triggers LLDAP's email password reset step 1
 // (POST /auth/reset/step1/{user}).
 func (c *Client) RequestPasswordReset(ctx context.Context, usernameOrEmail string) error {
-	escaped := url.PathEscape(strings.TrimSpace(usernameOrEmail))
+	escaped, err := validatePathSegment("username or email", usernameOrEmail)
+	if err != nil {
+		return fmt.Errorf("password reset step1: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/auth/reset/step1/"+escaped, nil)
 	if err != nil {
 		return fmt.Errorf("build password reset request: %w", err)
@@ -151,16 +179,19 @@ func (c *Client) RequestPasswordReset(ctx context.Context, usernameOrEmail strin
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("password reset step1 failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		body, _ := readBounded(resp.Body, maxErrorTextBytes)
+		return fmt.Errorf("password reset step1 failed: %w", newHTTPStatusError(resp.StatusCode, body))
 	}
 	return nil
 }
 
 // ValidateResetToken exchanges an emailed reset token via
-// GET /auth/reset/step2/{token} for the user ID and short-lived reset JWT.
+// GET /auth/reset/step2/{token} for a [PasswordResetTokenInfo].
 func (c *Client) ValidateResetToken(ctx context.Context, token string) (PasswordResetTokenInfo, error) {
-	escaped := url.PathEscape(strings.TrimSpace(token))
+	escaped, err := validatePathSegment("reset token", token)
+	if err != nil {
+		return PasswordResetTokenInfo{}, fmt.Errorf("validate reset token: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/auth/reset/step2/"+escaped, nil)
 	if err != nil {
 		return PasswordResetTokenInfo{}, fmt.Errorf("build validate reset token request: %w", err)
@@ -171,12 +202,12 @@ func (c *Client) ValidateResetToken(ctx context.Context, token string) (Password
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return PasswordResetTokenInfo{}, fmt.Errorf("read reset token response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return PasswordResetTokenInfo{}, fmt.Errorf("validate reset token failed with HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return PasswordResetTokenInfo{}, fmt.Errorf("validate reset token failed: %w", newHTTPStatusError(resp.StatusCode, body))
 	}
 	var info PasswordResetTokenInfo
 	if err := json.Unmarshal(body, &info); err != nil {
@@ -205,12 +236,12 @@ func (c *Client) postJSON(ctx context.Context, path, bearerToken string, payload
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readBounded(resp.Body, maxResponseBytes)
 	if err != nil {
 		return fmt.Errorf("read response %s: %w", path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return newHTTPStatusError(resp.StatusCode, respBody)
 	}
 	if out != nil && len(bytes.TrimSpace(respBody)) > 0 {
 		if err := json.Unmarshal(respBody, out); err != nil {
