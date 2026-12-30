@@ -1263,13 +1263,8 @@ func (m *App) openThemePicker() {
 
 func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, m.keys.Quit):
-		return m, tea.Quit
-	case key.Matches(msg, m.keys.Help):
-		m.help.ShowAll = !m.help.ShowAll
-		return m, nil
-	case key.Matches(msg, m.keys.Filter):
-		return m, m.filter.Activate()
+	case key.Matches(msg, m.keys.CommandPalette):
+		return m, m.openCommandPalette()
 	case key.Matches(msg, m.keys.NextTab):
 		if !m.isAdmin() {
 			return m, nil
@@ -1282,136 +1277,9 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.activeTab = (m.activeTab - 1 + tabCount) % tabCount
 		return m, nil
-	case key.Matches(msg, m.keys.TabUsers):
-		if !m.isAdmin() {
-			return m, nil
-		}
-		m.activeTab = TabUsers
-		return m, nil
-	case key.Matches(msg, m.keys.TabGroups):
-		if !m.isAdmin() {
-			return m, nil
-		}
-		m.activeTab = TabGroups
-		return m, nil
-	case key.Matches(msg, m.keys.TabSchema):
-		if !m.isAdmin() {
-			return m, nil
-		}
-		m.activeTab = TabSchema
-		return m, nil
-	case key.Matches(msg, m.keys.Create):
-		if ok, reason := m.canManageDirectory(); !ok {
-			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-		}
-		switch m.activeTab {
-		case TabUsers:
-			return m, m.openCreateUserForm()
-		case TabGroups:
-			return m, m.openCreateGroupForm()
-		case TabSchema:
-			return m, m.openCreateSchemaAttrForm()
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.NewObjectClass):
-		if m.activeTab != TabSchema {
-			return m, nil
-		}
-		if ok, reason := m.canManageDirectory(); !ok {
-			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-		}
-		return m, m.openCreateSchemaClassForm()
-	case key.Matches(msg, m.keys.Edit):
-		switch m.activeTab {
-		case TabUsers:
-			if item, ok := m.usersView.Selected(); ok {
-				if allowed, reason := m.canEditUser(item.ID); !allowed {
-					return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-				}
-				return m, m.openEditUserForm(item.ID)
-			}
-		case TabGroups:
-			if ok, reason := m.canManageDirectory(); !ok {
-				return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-			}
-			if item, ok := m.groupsView.Selected(); ok {
-				if gid, err := strconv.Atoi(item.ID); err == nil {
-					return m, m.openEditGroupForm(gid)
-				}
-			}
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.Attributes):
-		switch m.activeTab {
-		case TabUsers:
-			if item, ok := m.usersView.Selected(); ok {
-				return m, m.openUserAttributesForm(item.ID)
-			}
-		case TabGroups:
-			if item, ok := m.groupsView.Selected(); ok {
-				if gid, err := strconv.Atoi(item.ID); err == nil {
-					return m, m.openGroupAttributesForm(gid)
-				}
-			}
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.Delete):
-		if ok, reason := m.canManageDirectory(); !ok {
-			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-		}
-		switch m.activeTab {
-		case TabUsers:
-			m.openDeleteUserConfirm()
-		case TabGroups:
-			return m, m.openDeleteGroupConfirm()
-		case TabSchema:
-			return m, m.openDeleteSchemaItemConfirm()
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.Members):
-		if ok, reason := m.canManageDirectory(); !ok {
-			return m, m.toast.Show(reason, toast.KindWarn, defaultToastWindow)
-		}
-		switch m.activeTab {
-		case TabUsers:
-			return m, m.openUserMembershipsModal()
-		case TabGroups:
-			return m, m.openGroupMembersModal()
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.SetPassword):
-		if m.activeTab == TabUsers {
-			if item, ok := m.usersView.Selected(); ok {
-				return m, m.openSetPasswordModal(item.ID)
-			}
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.CycleTheme):
-		next := m.opts.Registry.Next(m.themeName)
-		m.applyTheme(next)
-		m.statusMsg = "Theme: " + next.DisplayName
-		return m, tea.Batch(m.persistTheme(next.Name), m.toast.Show("Theme: "+next.DisplayName, toast.KindInfo, defaultToastWindow))
-	case key.Matches(msg, m.keys.ThemePicker):
-		m.openThemePicker()
-		return m, nil
-	case key.Matches(msg, m.keys.Logout):
-		if m.connected {
-			m.confirm.Open(confirmLogoutID, "Sign out?", "Revoke this session token and return to the login screen.")
-		} else {
-			m.mode = modeLogin
-		}
-		return m, nil
-	case key.Matches(msg, m.keys.CommandPalette):
-		return m, m.openCommandPalette()
-	case key.Matches(msg, m.keys.LogDrawer):
-		m.logDrawer.Toggle()
-		return m, nil
-	case key.Matches(msg, m.keys.Refresh):
-		if !m.connected {
-			return m, m.toast.Show("Demo mode — sign in to refresh live data", toast.KindWarn, defaultToastWindow)
-		}
-		m.statusMsg = "Refreshing..."
-		return m, m.fetchDataCmd()
+	}
+	if cmd, matched := m.matchWorkspaceAction(msg); matched {
+		return m, cmd
 	}
 
 	view := m.activeView()
