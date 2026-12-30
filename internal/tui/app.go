@@ -199,6 +199,7 @@ func NewApp(opts Options) App {
 		loginView: login.New(login.Options{
 			URL:           opts.Config.URL,
 			Username:      opts.Config.Username,
+			AuthMethod:    opts.Config.EffectiveAuthMethod(),
 			Timeout:       timeout,
 			StoragePolicy: opts.SessionStore.Policy(),
 			Styles:        styles,

@@ -53,11 +53,27 @@ If you manage more than one LLDAP instance, define named `profiles` in `config.j
 
 Switching profiles automatically persists `active_profile` and restores that profile's cached session if available.
 
+## Authentication Method (OPAQUE vs. Simple)
+
+By default, `lldap-tui` uses **OPAQUE** zero-knowledge authentication (`/auth/opaque/login/{start,finish}`), matching the LLDAP Web UI so your password is never sent over the wire.
+
+If you connect to a proxy or legacy endpoint that requires `/auth/simple/login`, you can explicitly opt into `"simple"` without cluttering the login screen:
+
+- **One-off CLI flag:** `lldap-tui --auth-method simple`
+- **Environment variable:** `LLDAP_TUI_AUTH_METHOD=simple lldap-tui`
+- **Global config (`config.json`):** `"auth_method": "simple"`
+- **Per-profile override:** add `"auth_method": "simple"` inside an entry under `"profiles"`
+
+Runtime overrides (`--auth-method`, then `LLDAP_TUI_AUTH_METHOD`) take precedence over per-profile settings, which take precedence over top-level `auth_method`. If `/auth/opaque/login/start` returns HTTP `404`, `405`, or `501`, the login error message includes a hint to retry with `--auth-method simple`.
+
+*(Note: OPAQUE does not replace TLS — continue using `https://` for remote servers to protect session tokens and directory traffic.)*
+
 ## CLI Flags
 
 | Flag | Description |
 | --- | --- |
 | `--profile <name>` | Select a named profile from `config.json` |
+| `--auth-method <method>` | Authentication method: `opaque` (default) or `simple` |
 | `--url <url>` | Override LLDAP server URL |
 | `--username <user>` | Override login username |
 | `--theme <name>` | Theme preset name or `auto` |
@@ -77,6 +93,7 @@ Switching profiles automatically persists `active_profile` and restores that pro
 | `LLDAP_TUI_URL` | Default LLDAP base URL |
 | `LLDAP_TUI_USERNAME` | Default login username |
 | `LLDAP_TUI_PASSWORD` | Password for non-interactive/scripted login (never persisted) |
+| `LLDAP_TUI_AUTH_METHOD` | `opaque` (default) or `simple` |
 | `LLDAP_TUI_THEME` | Theme name or `auto` |
 | `LLDAP_TUI_THEMES_DIR` | Custom theme JSON directory |
 | `LLDAP_TUI_TOKEN_STORAGE` | `keyring` (default), `file`, or `none` |

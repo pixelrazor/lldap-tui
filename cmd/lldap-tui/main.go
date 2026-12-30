@@ -24,16 +24,17 @@ func main() {
 	envLog := logging.FromEnv()
 
 	var (
-		flagURL      = flag.String("url", "", "LLDAP base URL (e.g. http://localhost:17170)")
-		flagUsername = flag.String("username", "", "LLDAP username for login")
-		flagProfile  = flag.String("profile", "", "Named server profile from config.json")
-		flagTheme    = flag.String("theme", "", "Theme name or 'auto'")
-		flagConfig   = flag.String("config", "", "Path to config.json")
-		flagLogFile  = flag.String("log-file", envLog.FilePath, "Write structured TUI logs to this file (env: LLDAP_TUI_LOG)")
-		flagLogLevel = flag.String("log-level", envLog.Level, "Log level: debug, info, warn, error (env: LLDAP_TUI_LOG_LEVEL)")
-		flagNoMouse  = flag.Bool("no-mouse", false, "Disable mouse tracking")
-		flagDemo     = flag.Bool("demo", false, "Start directly in demo mode")
-		flagVersion  = flag.Bool("version", false, "Print version and exit")
+		flagURL        = flag.String("url", "", "LLDAP base URL (e.g. http://localhost:17170)")
+		flagUsername   = flag.String("username", "", "LLDAP username for login")
+		flagProfile    = flag.String("profile", "", "Named server profile from config.json")
+		flagAuthMethod = flag.String("auth-method", "", "Authentication method: opaque (default) or simple")
+		flagTheme      = flag.String("theme", "", "Theme name or 'auto'")
+		flagConfig     = flag.String("config", "", "Path to config.json")
+		flagLogFile    = flag.String("log-file", envLog.FilePath, "Write structured TUI logs to this file (env: LLDAP_TUI_LOG)")
+		flagLogLevel   = flag.String("log-level", envLog.Level, "Log level: debug, info, warn, error (env: LLDAP_TUI_LOG_LEVEL)")
+		flagNoMouse    = flag.Bool("no-mouse", false, "Disable mouse tracking")
+		flagDemo       = flag.Bool("demo", false, "Start directly in demo mode")
+		flagVersion    = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
 
@@ -83,6 +84,9 @@ func main() {
 	}
 	config.ApplyEnv(&cfg)
 
+	if *flagAuthMethod != "" {
+		cfg.SetAuthMethodOverride(*flagAuthMethod)
+	}
 	if *flagURL != "" {
 		cfg.URL = *flagURL
 	}
@@ -97,6 +101,11 @@ func main() {
 		cfg.Mouse = &f
 	}
 
+	authMethod, err := config.ParseAuthMethod(cfg.EffectiveAuthMethod())
+	if err != nil {
+		cliLog.Error("invalid auth method", "value", cfg.EffectiveAuthMethod(), "err", err)
+		os.Exit(1)
+	}
 	policy, err := session.ParsePolicy(cfg.TokenStorage)
 	if err != nil {
 		cliLog.Error("invalid token storage policy", "value", cfg.TokenStorage, "err", err)
@@ -119,6 +128,7 @@ func main() {
 		"config", cfgPath,
 		"themes", len(reg.List()),
 		"url", cfg.URL,
+		"auth_method", authMethod,
 		"token_storage", policy,
 		"mouse", cfg.MouseEnabled(),
 	)
@@ -129,10 +139,18 @@ func main() {
 		if password := config.PasswordFromEnv(); cfg.Username != "" && password != "" {
 			client = lldap.NewClient(cfg.URL, lldap.WithTimeout(timeout))
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			tokens, loginErr := client.Login(ctx, cfg.Username, password)
+			var (
+				tokens   lldap.AuthTokens
+				loginErr error
+			)
+			if authMethod == config.AuthMethodSimple {
+				tokens, loginErr = client.Login(ctx, cfg.Username, password)
+			} else {
+				tokens, loginErr = client.LoginOPAQUE(ctx, cfg.Username, password)
+			}
 			cancel()
 			if loginErr != nil {
-				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "err", loginErr)
+				cliLog.Error("lldap login failed", "url", cfg.URL, "user", cfg.Username, "auth_method", authMethod, "err", loginErr)
 				os.Exit(1)
 			}
 			if tokens.RefreshToken != "" && store.Policy() != session.PolicyNone {
