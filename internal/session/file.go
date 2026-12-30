@@ -101,8 +101,31 @@ func (s *FileStore) writeMap(data map[string]string) error {
 		return fmt.Errorf("marshal session file: %w", err)
 	}
 	encoded = append(encoded, '\n')
-	if err := os.WriteFile(s.path, encoded, 0o600); err != nil {
-		return fmt.Errorf("write session file %q: %w", s.path, err)
+	tmp, err := os.CreateTemp(dir, ".session-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp session file in %q: %w", dir, err)
 	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp session file %q: %w", tmpPath, err)
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp session file %q: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp session file %q: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, s.path); err != nil {
+		return fmt.Errorf("replace session file %q: %w", s.path, err)
+	}
+	cleanup = false
 	return nil
 }
