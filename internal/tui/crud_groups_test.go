@@ -1,0 +1,194 @@
+package tui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/pixelrazor/lldap-tui/internal/config"
+	"github.com/pixelrazor/lldap-tui/internal/lldap"
+	"github.com/pixelrazor/lldap-tui/internal/theme"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/confirm"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/multiselect"
+	"github.com/pixelrazor/lldap-tui/internal/tui/views/directory"
+)
+
+func TestGroupsCRUDAndProtectedGuardDemoMode(t *testing.T) {
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		DemoMode: true,
+	})
+	app.activeTab = TabGroups
+	initial := len(app.rawGroups)
+
+	// Protected group lldap_admin cannot be renamed or deleted.
+	_ = app.openEditGroupForm(1)
+	if app.form.IsOpen() {
+		t.Fatal("expected built-in lldap_admin rename to be blocked")
+	}
+	_ = app.openDeleteGroupConfirm()
+	if app.confirm.IsOpen() {
+		t.Fatal("expected built-in lldap_admin delete to be blocked")
+	}
+
+	// Create group.
+	m, _ := app.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	app = m.(App)
+	if !app.form.IsOpen() {
+		t.Fatal("expected create group form to open on 'n'")
+	}
+	m, _ = app.Update(form.SubmitMsg{
+		ID:     formGroupCreateID,
+		Values: map[string]string{"display_name": "platform"},
+	})
+	app = m.(App)
+	if len(app.rawGroups) != initial+1 {
+		t.Fatalf("expected %d groups after create, got %d", initial+1, len(app.rawGroups))
+	}
+	createdID := app.rawGroups[len(app.rawGroups)-1].ID
+
+	// Rename group via ActivateMsg.
+	m, _ = app.Update(directory.ActivateMsg{Item: directory.Item{ID: strconv.Itoa(createdID)}})
+	app = m.(App)
+	if !app.form.IsOpen() {
+		t.Fatal("expected rename group form to open on ActivateMsg")
+	}
+	m, _ = app.Update(form.SubmitMsg{
+		ID:     formGroupEditPrefix + strconv.Itoa(createdID),
+		Values: map[string]string{"display_name": "sre"},
+	})
+	app = m.(App)
+	g, ok := app.findGroup(createdID)
+	if !ok || g.DisplayName != "sre" {
+		t.Fatalf("expected renamed group 'sre', got %+v", g)
+	}
+
+	// Delete group.
+	m, _ = app.Update(confirm.ResultMsg{ID: confirmGroupDelPrefix + strconv.Itoa(createdID), Confirmed: true})
+	app = m.(App)
+	if _, ok := app.findGroup(createdID); ok {
+		t.Fatal("expected deleted group to be removed")
+	}
+}
+
+func TestBidirectionalMembershipSyncDemoMode(t *testing.T) {
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		DemoMode: true,
+	})
+
+	// Open memberships modal from Users tab ('m') for admin (group 1).
+	m, _ := app.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	app = m.(App)
+	if !app.multi.IsOpen() {
+		t.Fatal("expected multiselect modal to open on 'm'")
+	}
+
+	// Add admin to group 2 (developers).
+	m, _ = app.Update(multiselect.SubmitMsg{
+		ID:    multiUserPrefix + "admin",
+		Added: []string{"2"},
+	})
+	app = m.(App)
+	admin, _ := app.findUser("admin")
+	devs, _ := app.findGroup(2)
+	var adminHasDevs, devsHasAdmin bool
+	for _, g := range admin.Groups {
+		if g.ID == 2 {
+			adminHasDevs = true
+		}
+	}
+	for _, u := range devs.Users {
+		if u.ID == "admin" {
+			devsHasAdmin = true
+		}
+	}
+	if !adminHasDevs || !devsHasAdmin {
+		t.Fatalf("expected bidirectional add sync: adminHasDevs=%v devsHasAdmin=%v", adminHasDevs, devsHasAdmin)
+	}
+
+	// Remove admin from group 2 from Groups side.
+	m, _ = app.Update(multiselect.SubmitMsg{
+		ID:      multiGroupPrefix + "2",
+		Removed: []string{"admin"},
+	})
+	app = m.(App)
+	admin, _ = app.findUser("admin")
+	devs, _ = app.findGroup(2)
+	for _, g := range admin.Groups {
+		if g.ID == 2 {
+			t.Fatal("expected admin to be removed from developers")
+		}
+	}
+	for _, u := range devs.Users {
+		if u.ID == "admin" {
+			t.Fatal("expected developers to no longer contain admin")
+		}
+	}
+}
+
+func TestGroupsAndMembershipLiveMode(t *testing.T) {
+	seen := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode gql: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "createGroup"):
+			seen["createGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"createGroup":{"id":5,"displayName":"ops"}}}`))
+		case strings.Contains(req.Query, "updateGroup"):
+			seen["updateGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"updateGroup":{"ok":true}}}`))
+		case strings.Contains(req.Query, "deleteGroup"):
+			seen["deleteGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"deleteGroup":{"ok":true}}}`))
+		case strings.Contains(req.Query, "addUserToGroup"):
+			seen["addUserToGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"addUserToGroup":{"ok":true}}}`))
+		case strings.Contains(req.Query, "removeUserFromGroup"):
+			seen["removeUserFromGroup"] = true
+			_, _ = w.Write([]byte(`{"data":{"removeUserFromGroup":{"ok":true}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"users":[],"groups":[],"schema":{"userSchema":{"attributes":[]},"groupSchema":{"attributes":[]}}}}`))
+		}
+	}))
+	defer srv.Close()
+
+	client := lldap.NewClient(srv.URL, lldap.WithToken("tok"))
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		Client:   client,
+	})
+
+	for _, cmd := range []tea.Cmd{
+		app.handleGroupFormSubmit(form.SubmitMsg{ID: formGroupCreateID, Values: map[string]string{"display_name": "ops"}}),
+		app.handleGroupFormSubmit(form.SubmitMsg{ID: formGroupEditPrefix + "5", Values: map[string]string{"display_name": "sre"}}),
+		app.handleGroupDeleteConfirm(5),
+		app.handleMembershipSubmit(multiselect.SubmitMsg{ID: multiUserPrefix + "alice", Added: []string{"2"}, Removed: []string{"1"}}),
+	} {
+		res, ok := cmd().(mutationDoneMsg)
+		if !ok || res.err != nil {
+			t.Fatalf("unexpected mutation result: %+v", res)
+		}
+	}
+
+	for _, name := range []string{"createGroup", "updateGroup", "deleteGroup", "addUserToGroup", "removeUserFromGroup"} {
+		if !seen[name] {
+			t.Fatalf("expected live mutation %q to be called", name)
+		}
+	}
+}
