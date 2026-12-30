@@ -50,4 +50,4 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 - [x] **LDAP Object Classes:** add & remove extra user/group object classes
 - [x] **Rich attribute editors:** multi-value list editor, RFC 3339 date input, integer validation, JPEG avatar upload from local path
 - [x] **Power-user extras:** multi-server profiles in `config.json`, command palette (`ctrl+p` / `:`), in-app debug log drawer (`~`)
-- [x] **Showcase:** [VHS](https://github.com/charmbracelet/vhs) script added at [`docs/demo.tape`](demo.tape) *(render GIF locally with `vhs docs/demo.tape`)*
+- [x] **Showcase:** [VHS](https://github.com/charmbracelet/vhs) script at [`docs/demo.tape`](demo.tape) with automated rendering via [`.github/workflows/demo-gif.yml`](../.github/workflows/demo-gif.yml) *(or render locally with `vhs docs/demo.tape`)*
