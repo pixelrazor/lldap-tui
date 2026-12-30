@@ -220,6 +220,7 @@ func (m *Model) moveCursor(delta int) {
 // terminal row originY and registers hit-zones for mouse interaction.
 func (m Model) View(width, height, originY int, splitRatio float64, dividerHovered bool, zones *layout.Registry) string {
 	innerRows := max(height-4, 1) // border(2) + title line + blank line
+	innerMaxH := max(height-2, 1) // border(2)
 	m.ensureVisible(innerRows)
 
 	if width >= 80 {
@@ -239,8 +240,9 @@ func (m Model) View(width, height, originY int, splitRatio float64, dividerHover
 			zones.Register("pane.divider", layout.Rect{X: max(listWidth-1, 0), Y: originY, W: 3, H: height})
 		}
 
-		listContent := m.renderList(listWidth-4, innerRows, 2, originY+3, zones)
-		detailContent := m.renderDetail(innerRows)
+		listContent := lipgloss.NewStyle().MaxHeight(innerMaxH).Render(m.renderList(listWidth-4, innerRows, 2, originY+3, zones))
+		detailInnerW := max(detailWidth-4, 10)
+		detailContent := lipgloss.NewStyle().Width(detailInnerW).MaxHeight(innerMaxH).Render(m.renderDetail(innerRows))
 
 		listPane := m.styles.PanelFocused.Width(listWidth).Height(height).Render(listContent)
 		detailPane := m.styles.Panel.Width(detailWidth).Height(height).Render(detailContent)
@@ -261,7 +263,7 @@ func (m Model) View(width, height, originY int, splitRatio float64, dividerHover
 	if zones != nil {
 		zones.Register("pane.list", layout.Rect{X: 0, Y: originY, W: width, H: height})
 	}
-	listContent := m.renderList(width-4, innerRows, 2, originY+3, zones)
+	listContent := lipgloss.NewStyle().MaxHeight(innerMaxH).Render(m.renderList(width-4, innerRows, 2, originY+3, zones))
 	return m.styles.PanelFocused.Width(width).Height(height).Render(listContent)
 }
 
@@ -277,6 +279,17 @@ func (m *Model) ensureVisible(visibleRows int) {
 	}
 }
 
+func truncateLabel(s string, maxWidth int) string {
+	if maxWidth <= 1 || lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	runes := []rune(s)
+	for len(runes) > 0 && lipgloss.Width(string(runes))+1 > maxWidth {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes) + "…"
+}
+
 func (m Model) renderList(innerWidth, visibleRows, rowX, rowStartY int, zones *layout.Registry) string {
 	var b strings.Builder
 	b.WriteString(m.styles.SectionTitle.Render(m.title))
@@ -287,6 +300,7 @@ func (m Model) renderList(innerWidth, visibleRows, rowX, rowStartY int, zones *l
 		return b.String()
 	}
 
+	rowW := max(innerWidth, 10)
 	end := min(m.listOffset+visibleRows, len(m.items))
 	for i := m.listOffset; i < end; i++ {
 		style := m.styles.ListItem
@@ -298,16 +312,16 @@ func (m Model) renderList(innerWidth, visibleRows, rowX, rowStartY int, zones *l
 		case m.hoveredRow:
 			style = m.styles.ListHover
 		}
-		text := m.items[i].Label
-		if innerWidth > 4 && len(text) > innerWidth-2 {
-			text = text[:innerWidth-3] + "…"
+		// Account for style horizontal padding (2 cols) and prefix (2 cols).
+		text := truncateLabel(m.items[i].Label, rowW-4)
+		b.WriteString(style.Width(rowW).Render(prefix + text))
+		if i < end-1 {
+			b.WriteByte('\n')
 		}
-		b.WriteString(style.Width(max(innerWidth, 10)).Render(prefix + text))
-		b.WriteByte('\n')
 
 		if zones != nil {
 			y := rowStartY + (i - m.listOffset)
-			zones.Register(fmt.Sprintf("list.row.%d", i), layout.Rect{X: rowX, Y: y, W: max(innerWidth, 10), H: 1})
+			zones.Register(fmt.Sprintf("list.row.%d", i), layout.Rect{X: rowX, Y: y, W: rowW, H: 1})
 		}
 	}
 	return b.String()
@@ -325,10 +339,13 @@ func (m Model) renderDetail(visibleRows int) string {
 
 	start := min(m.detailOffset, len(item.Fields))
 	end := min(start+visibleRows, len(item.Fields))
-	for _, f := range item.Fields[start:end] {
+	fields := item.Fields[start:end]
+	for idx, f := range fields {
 		b.WriteString(m.styles.DetailKey.Render(f.Key))
 		b.WriteString(m.styles.DetailValue.Render(f.Value))
-		b.WriteByte('\n')
+		if idx < len(fields)-1 {
+			b.WriteByte('\n')
+		}
 	}
 	return b.String()
 }

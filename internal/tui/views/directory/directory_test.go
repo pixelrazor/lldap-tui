@@ -1,9 +1,11 @@
 package directory
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
@@ -44,5 +46,52 @@ func TestDirectoryMouseClickDoubleClickAndScrollUnderCursor(t *testing.T) {
 	act, ok := cmd().(ActivateMsg)
 	if !ok || act.Item.ID != "admin" {
 		t.Fatalf("unexpected ActivateMsg: %+v", act)
+	}
+}
+
+func TestDirectoryTruncatesLongSchemaLabelsWithoutHeightOverflow(t *testing.T) {
+	reg := theme.NewRegistry()
+	m := New("Schema", "No schema.", theme.BuildStyles(reg.Resolve("auto", true)))
+	longVal := strings.Repeat("longvalue ", 25)
+	items := make([]Item, 20)
+	for i := range items {
+		label := "user.department (STRING) [custom]"
+		if i%2 == 1 {
+			label = "group class: groupOfUniqueNames [custom]"
+		}
+		items[i] = Item{
+			ID:    label,
+			Label: label,
+			Title: "Schema Details",
+			Fields: []Field{
+				{Key: "Name", Value: label},
+				{Key: "Description", Value: longVal},
+			},
+		}
+	}
+	m.SetItems(items)
+
+	zones := layout.NewRegistry()
+	out := m.View(100, 16, 2, 0.38, false, zones)
+	if got := lipgloss.Height(out); got != 16 {
+		t.Fatalf("expected split-pane View height 16, got %d", got)
+	}
+	if strings.Contains(out, "\n[custom]") {
+		t.Fatalf("expected [custom] not to wrap onto its own line, got:\n%s", out)
+	}
+	lines := strings.Split(out, "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, "╰") || !strings.Contains(last, "╯") {
+		t.Fatalf("expected split-pane bottom border intact, got last line %q", last)
+	}
+
+	outNarrow := m.View(60, 16, 2, 0.38, false, zones)
+	if got := lipgloss.Height(outNarrow); got != 16 {
+		t.Fatalf("expected narrow View height 16, got %d", got)
+	}
+	narrowLines := strings.Split(outNarrow, "\n")
+	narrowLast := narrowLines[len(narrowLines)-1]
+	if !strings.Contains(narrowLast, "╰") || !strings.Contains(narrowLast, "╯") {
+		t.Fatalf("expected narrow bottom border intact, got last line %q", narrowLast)
 	}
 }

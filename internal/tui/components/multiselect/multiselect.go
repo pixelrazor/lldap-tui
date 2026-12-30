@@ -348,7 +348,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			}
 			label = truncateRow(label, rowWidth-2)
 			zoneID := fmt.Sprintf("multiselect.item.%d", i)
-			style := m.styles.ListItem
+			style := m.styles.ModalListItem
 			switch {
 			case m.focus == focusList && i == m.cursor:
 				style = m.styles.ListSelected
