@@ -26,6 +26,7 @@ func main() {
 	var (
 		flagURL      = flag.String("url", "", "LLDAP base URL (e.g. http://localhost:17170)")
 		flagUsername = flag.String("username", "", "LLDAP username for login")
+		flagProfile  = flag.String("profile", "", "Named server profile from config.json")
 		flagTheme    = flag.String("theme", "", "Theme name or 'auto'")
 		flagConfig   = flag.String("config", "", "Path to config.json")
 		flagLogFile  = flag.String("log-file", envLog.FilePath, "Write structured TUI logs to this file (env: LLDAP_TUI_LOG)")
@@ -73,6 +74,12 @@ func main() {
 	if err != nil {
 		cliLog.Error("failed to load config", "path", cfgPath, "err", err)
 		os.Exit(1)
+	}
+	if *flagProfile != "" {
+		if err := cfg.SelectProfile(*flagProfile); err != nil {
+			cliLog.Error("failed to select profile", "profile", *flagProfile, "err", err)
+			os.Exit(1)
+		}
 	}
 	config.ApplyEnv(&cfg)
 

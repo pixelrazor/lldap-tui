@@ -1,10 +1,15 @@
 package tui
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pixelrazor/lldap-tui/internal/config"
+	"github.com/pixelrazor/lldap-tui/internal/lldap"
+	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/palette"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/toast"
 )
@@ -14,72 +19,137 @@ func (m *App) openCommandPalette() tea.Cmd {
 }
 
 func (m App) paletteCommands() []palette.Command {
-	cmds := make([]palette.Command, 0, 16)
+	cmds := make([]palette.Command, 0, 20)
 
-	if m.isAdmin() {
-		cmds = append(cmds,
-			palette.Command{ID: "tab.users", Title: "View Users", Shortcut: "1"},
-			palette.Command{ID: "tab.groups", Title: "View Groups", Shortcut: "2"},
-			palette.Command{ID: "tab.schema", Title: "View Schema & Object Classes", Shortcut: "3"},
-		)
-	}
-
-	switch m.activeTab {
-	case TabUsers:
+	if m.mode == modeWorkspace {
 		if m.isAdmin() {
 			cmds = append(cmds,
-				palette.Command{ID: "user.new", Title: "New User", Shortcut: "n"},
-				palette.Command{ID: "user.groups", Title: "Manage Selected User Groups", Shortcut: "g"},
-				palette.Command{ID: "user.delete", Title: "Delete Selected User", Shortcut: "d"},
+				palette.Command{ID: "tab.users", Title: "View Users", Shortcut: "1"},
+				palette.Command{ID: "tab.groups", Title: "View Groups", Shortcut: "2"},
+				palette.Command{ID: "tab.schema", Title: "View Schema & Object Classes", Shortcut: "3"},
 			)
+		}
+
+		switch m.activeTab {
+		case TabUsers:
+			if m.isAdmin() {
+				cmds = append(cmds,
+					palette.Command{ID: "user.new", Title: "New User", Shortcut: "n"},
+					palette.Command{ID: "user.groups", Title: "Manage Selected User Groups", Shortcut: "g"},
+					palette.Command{ID: "user.delete", Title: "Delete Selected User", Shortcut: "d"},
+				)
+			}
+			cmds = append(cmds,
+				palette.Command{ID: "user.edit", Title: "Edit Selected User", Shortcut: "e"},
+				palette.Command{ID: "user.attrs", Title: "Edit Attributes & Avatar", Shortcut: "a"},
+				palette.Command{ID: "user.password", Title: "Change / Set Password", Shortcut: "p"},
+			)
+		case TabGroups:
+			if m.isAdmin() {
+				cmds = append(cmds,
+					palette.Command{ID: "group.new", Title: "New Group", Shortcut: "n"},
+					palette.Command{ID: "group.edit", Title: "Rename Selected Group", Shortcut: "e"},
+					palette.Command{ID: "group.attrs", Title: "Edit Group Attributes", Shortcut: "a"},
+					palette.Command{ID: "group.members", Title: "Manage Group Members", Shortcut: "m"},
+					palette.Command{ID: "group.delete", Title: "Delete Selected Group", Shortcut: "d"},
+				)
+			}
+		case TabSchema:
+			if m.isAdmin() {
+				cmds = append(cmds,
+					palette.Command{ID: "schema.attr.new", Title: "New Schema Attribute", Shortcut: "n"},
+					palette.Command{ID: "schema.class.new", Title: "New LDAP Object Class", Shortcut: "o"},
+					palette.Command{ID: "schema.delete", Title: "Delete Selected Schema Item", Shortcut: "d"},
+				)
+			}
+		}
+
+		logLabel := "Show Debug Log Drawer"
+		if m.logDrawer.IsOpen() {
+			logLabel = "Hide Debug Log Drawer"
 		}
 		cmds = append(cmds,
-			palette.Command{ID: "user.edit", Title: "Edit Selected User", Shortcut: "e"},
-			palette.Command{ID: "user.attrs", Title: "Edit Attributes & Avatar", Shortcut: "a"},
-			palette.Command{ID: "user.password", Title: "Change / Set Password", Shortcut: "p"},
+			palette.Command{ID: "filter", Title: "Filter Current List", Shortcut: "/"},
+			palette.Command{ID: "refresh", Title: "Refresh Data from LLDAP", Shortcut: "r"},
+			palette.Command{ID: "logs.toggle", Title: logLabel, Shortcut: "~"},
 		)
-	case TabGroups:
-		if m.isAdmin() {
-			cmds = append(cmds,
-				palette.Command{ID: "group.new", Title: "New Group", Shortcut: "n"},
-				palette.Command{ID: "group.edit", Title: "Rename Selected Group", Shortcut: "e"},
-				palette.Command{ID: "group.attrs", Title: "Edit Group Attributes", Shortcut: "a"},
-				palette.Command{ID: "group.members", Title: "Manage Group Members", Shortcut: "m"},
-				palette.Command{ID: "group.delete", Title: "Delete Selected Group", Shortcut: "d"},
-			)
-		}
-	case TabSchema:
-		if m.isAdmin() {
-			cmds = append(cmds,
-				palette.Command{ID: "schema.attr.new", Title: "New Schema Attribute", Shortcut: "n"},
-				palette.Command{ID: "schema.class.new", Title: "New LDAP Object Class", Shortcut: "o"},
-				palette.Command{ID: "schema.delete", Title: "Delete Selected Schema Item", Shortcut: "d"},
-			)
+		if m.logDrawer.IsOpen() {
+			cmds = append(cmds, palette.Command{ID: "logs.clear", Title: "Clear Debug Logs"})
 		}
 	}
 
-	logLabel := "Show Debug Log Drawer"
-	if m.logDrawer.IsOpen() {
-		logLabel = "Hide Debug Log Drawer"
+	for _, name := range m.opts.Config.ProfileNames() {
+		prof := m.opts.Config.Profiles[name]
+		title := "Switch Profile: " + name
+		if name == m.opts.Config.ActiveProfile {
+			title += " (active)"
+		}
+		cmds = append(cmds, palette.Command{
+			ID:          "profile:" + name,
+			Title:       title,
+			Description: fmt.Sprintf("%s (%s)", prof.URL, prof.Username),
+		})
 	}
+
 	cmds = append(cmds,
-		palette.Command{ID: "filter", Title: "Filter Current List", Shortcut: "/"},
-		palette.Command{ID: "refresh", Title: "Refresh Data from LLDAP", Shortcut: "r"},
 		palette.Command{ID: "theme.picker", Title: "Open Theme Picker", Shortcut: "T"},
 		palette.Command{ID: "theme.cycle", Title: "Cycle Next Theme", Shortcut: "t"},
-		palette.Command{ID: "logs.toggle", Title: logLabel, Shortcut: "~"},
 	)
-	if m.logDrawer.IsOpen() {
-		cmds = append(cmds, palette.Command{ID: "logs.clear", Title: "Clear Debug Logs"})
+	if m.mode == modeWorkspace {
+		cmds = append(cmds, palette.Command{ID: "logout", Title: "Sign Out / Switch Server", Shortcut: "L"})
 	}
-	cmds = append(cmds,
-		palette.Command{ID: "logout", Title: "Sign Out / Switch Server", Shortcut: "L"},
-		palette.Command{ID: "quit", Title: "Quit lldap-tui", Shortcut: "q"},
-	)
+	cmds = append(cmds, palette.Command{ID: "quit", Title: "Quit lldap-tui", Shortcut: "q"})
 	return cmds
 }
 
+func (m *App) switchProfile(name string) tea.Cmd {
+	if err := m.opts.Config.SelectProfile(name); err != nil {
+		return m.toast.Show(err.Error(), toast.KindWarn, defaultToastWindow)
+	}
+	if m.opts.ConfigPath != "" {
+		if err := config.SaveActiveProfile(m.opts.ConfigPath, m.opts.Config, name); err != nil && m.opts.Logger != nil {
+			m.opts.Logger.Warn("failed to persist active profile", "profile", name, "err", err)
+		}
+	}
+
+	m.sessionGen++
+	m.opts.Client = nil
+	m.connected = false
+	m.claims = lldap.JWTClaims{}
+	m.mode = modeLogin
+	m.activeTab = TabUsers
+	m.errMsg = ""
+	m.draggingDivider = false
+	m.picker.Close()
+	m.confirm.Close()
+	m.form.Close()
+	m.multi.Close()
+	m.palette.Close()
+	m.logDrawer.Close()
+	m.filter.Clear()
+	m.rawUsers, m.rawGroups, m.rawSchema = nil, nil, nil
+	m.refreshViewItems()
+
+	m.currentURL = m.opts.Config.URL
+	m.currentUser = m.opts.Config.Username
+	focusCmd := m.loginView.SetConnection(m.currentURL, m.currentUser)
+
+	if m.currentURL != "" && m.currentUser != "" && m.opts.SessionStore.Policy() != session.PolicyNone {
+		m.pendingAuth = true
+		m.statusMsg = "Restoring saved session for " + m.currentUser + "..."
+		return tea.Batch(focusCmd, m.tryCachedRefreshCmd())
+	}
+
+	m.pendingAuth = false
+	m.statusMsg = "Switched to profile " + name
+	return tea.Batch(focusCmd, m.toast.Show("Profile: "+name, toast.KindInfo, defaultToastWindow))
+}
+
 func (m *App) executePaletteCommand(id string) tea.Cmd {
+	if name, ok := strings.CutPrefix(id, "profile:"); ok {
+		return m.switchProfile(name)
+	}
+
 	switch id {
 	case "tab.users":
 		if m.isAdmin() {

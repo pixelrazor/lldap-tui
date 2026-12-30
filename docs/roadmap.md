@@ -46,8 +46,8 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 
 ## Phase 4 — Full Schema Parity, Avatars & Power-User UX
 
-- [ ] **Schema CRUD:** create & delete custom user/group attributes (`STRING`, `INTEGER`, `DATE_TIME`, `JPEG_PHOTO`, list/visible/editable flags)
-- [ ] **LDAP Object Classes:** add & remove extra user/group object classes
-- [ ] **Rich attribute editors:** multi-value list editor, RFC 3339 date input, integer validation, JPEG avatar upload from local path
-- [ ] **Power-user extras:** multi-server profiles in `config.json`, command palette (`ctrl+p` / `:`), in-app debug log drawer (`~`)
-- [ ] **Showcase:** record terminal demo GIF/MP4 via [VHS](https://github.com/charmbracelet/vhs) for `README.md`
+- [x] **Schema CRUD:** create & delete custom user/group attributes (`STRING`, `INTEGER`, `DATE_TIME`, `JPEG_PHOTO`, list/visible/editable flags)
+- [x] **LDAP Object Classes:** add & remove extra user/group object classes
+- [x] **Rich attribute editors:** multi-value list editor, RFC 3339 date input, integer validation, JPEG avatar upload from local path
+- [x] **Power-user extras:** multi-server profiles in `config.json`, command palette (`ctrl+p` / `:`), in-app debug log drawer (`~`)
+- [x] **Showcase:** [VHS](https://github.com/charmbracelet/vhs) script added at [`docs/demo.tape`](demo.tape) *(render GIF locally with `vhs docs/demo.tape`)*

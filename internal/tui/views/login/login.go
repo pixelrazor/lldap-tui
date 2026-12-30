@@ -203,6 +203,26 @@ func (m *Model) ClearPassword() {
 	m.passInput.SetValue("")
 }
 
+// SetConnection updates the URL and username inputs (clearing password and
+// inline banners) and focuses the first incomplete field.
+func (m *Model) SetConnection(url, username string) tea.Cmd {
+	m.urlInput.SetValue(url)
+	m.userInput.SetValue(username)
+	m.passInput.SetValue("")
+	m.errMsg = ""
+	m.noticeMsg = ""
+	m.busy = false
+	m.resetBusy = false
+	switch {
+	case url == "":
+		return m.setFocus(fieldURL)
+	case username == "":
+		return m.setFocus(fieldUser)
+	default:
+		return m.setFocus(fieldPassword)
+	}
+}
+
 func (m *Model) setFocus(idx int) tea.Cmd {
 	m.focused = ((idx % fieldCount) + fieldCount) % fieldCount
 	m.urlInput.Blur()
