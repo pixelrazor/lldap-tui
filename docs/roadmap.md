@@ -29,9 +29,9 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 
 ## Phase 2 — Daily Admin Flows (Users & Groups CRUD + Search)
 
-- [x] Live `/` filtering & sorting across Users, Groups, and Schema
+- [x] Live `/` filtering across Users, Groups, and Schema *(sorting pending)*
 - [x] **Users CRUD:** create user form, edit user details (`updateUser`), delete user with confirmation modal (`deleteUser`)
-- [x] **Groups CRUD:** create group (`createGroup` / `createGroupWithDetails`), rename/edit group (`updateGroup`), delete group (`deleteGroup`, guarding built-in `lldap_*` groups)
+- [x] **Groups CRUD:** create group (`createGroup`; `Client.CreateGroupWithDetails` ready for Phase 4), rename/edit group (`updateGroup`), delete group (`deleteGroup`, guarding built-in `lldap_*` groups)
 - [x] **Membership management:** add/remove user ↔ group memberships from both User and Group views
 - [x] All new forms, pickers, and modals inherit click-to-focus, scroll-under-cursor, and click-outside-to-dismiss support automatically
 

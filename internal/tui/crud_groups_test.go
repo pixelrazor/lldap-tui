@@ -142,7 +142,9 @@ func TestGroupsAndMembershipLiveMode(t *testing.T) {
 			Query string `json:"query"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatalf("decode gql: %v", err)
+			t.Errorf("decode gql: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -180,9 +182,10 @@ func TestGroupsAndMembershipLiveMode(t *testing.T) {
 		app.handleGroupDeleteConfirm(5),
 		app.handleMembershipSubmit(multiselect.SubmitMsg{ID: multiUserPrefix + "alice", Added: []string{"2"}, Removed: []string{"1"}}),
 	} {
-		res, ok := cmd().(mutationDoneMsg)
+		raw := cmd()
+		res, ok := raw.(mutationDoneMsg)
 		if !ok || res.err != nil {
-			t.Fatalf("unexpected mutation result: %+v", res)
+			t.Fatalf("unexpected mutation result: %#v", raw)
 		}
 	}
 
@@ -190,5 +193,47 @@ func TestGroupsAndMembershipLiveMode(t *testing.T) {
 		if !seen[name] {
 			t.Fatalf("expected live mutation %q to be called", name)
 		}
+	}
+}
+
+func TestPartialMembershipFailureRefreshes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode gql: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Query, "addUserToGroup") {
+			_, _ = w.Write([]byte(`{"data":{"addUserToGroup":{"ok":true}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"errors":[{"message":"cannot remove last admin"}]}`))
+	}))
+	defer srv.Close()
+
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		Client:   lldap.NewClient(srv.URL, lldap.WithToken("tok")),
+	})
+	cmd := app.handleMembershipSubmit(multiselect.SubmitMsg{
+		ID:      multiUserPrefix + "alice",
+		Added:   []string{"2"},
+		Removed: []string{"1"},
+	})
+	raw := cmd()
+	res, ok := raw.(mutationDoneMsg)
+	if !ok {
+		t.Fatalf("expected mutationDoneMsg, got %T", raw)
+	}
+	if res.err == nil || !strings.Contains(res.err.Error(), "cannot remove last admin") {
+		t.Fatalf("expected partial failure error, got %v", res.err)
+	}
+	if !res.refresh {
+		t.Fatal("expected refresh=true when at least one membership change succeeded")
 	}
 }

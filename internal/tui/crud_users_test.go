@@ -92,7 +92,9 @@ func TestUsersCRUDLiveMode(t *testing.T) {
 			Query string `json:"query"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatalf("decode gql: %v", err)
+			t.Errorf("decode gql: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -123,8 +125,9 @@ func TestUsersCRUDLiveMode(t *testing.T) {
 		ID:     formUserCreateID,
 		Values: map[string]string{"id": "dave", "email": "dave@example.com"},
 	})
-	if res, ok := cmd().(mutationDoneMsg); !ok || res.err != nil {
-		t.Fatalf("unexpected create mutation result: %#v", cmd())
+	raw := cmd()
+	if res, ok := raw.(mutationDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected create mutation result: %#v", raw)
 	}
 
 	// Edit
@@ -132,19 +135,112 @@ func TestUsersCRUDLiveMode(t *testing.T) {
 		ID:     formUserEditID,
 		Values: map[string]string{"id": "dave", "email": "dave2@example.com"},
 	})
-	if res, ok := cmd().(mutationDoneMsg); !ok || res.err != nil {
-		t.Fatalf("unexpected update mutation result: %#v", cmd())
+	raw = cmd()
+	if res, ok := raw.(mutationDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected update mutation result: %#v", raw)
 	}
 
 	// Delete
 	cmd = app.handleUserDeleteConfirm("dave")
-	if res, ok := cmd().(mutationDoneMsg); !ok || res.err != nil {
-		t.Fatalf("unexpected delete mutation result: %#v", cmd())
+	raw = cmd()
+	if res, ok := raw.(mutationDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected delete mutation result: %#v", raw)
 	}
 
 	for _, name := range []string{"createUser", "updateUser", "deleteUser"} {
 		if !seen[name] {
 			t.Fatalf("expected live mutation %q to be called", name)
 		}
+	}
+}
+
+func TestUpdateUserSendsOnlyChangedFields(t *testing.T) {
+	var capturedVars map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode gql: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		capturedVars = req.Variables
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"updateUser":{"ok":true}}}`))
+	}))
+	defer srv.Close()
+
+	client := lldap.NewClient(srv.URL, lldap.WithToken("tok"))
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		Client:   client,
+	})
+	app.rawUsers = []lldap.User{
+		{ID: "alice", Email: "alice@example.com", DisplayName: "Alice", FirstName: "Alice", LastName: "Smith"},
+	}
+
+	// Only email changes; display_name/first_name/last_name match existing values.
+	cmd := app.handleUserFormSubmit(form.SubmitMsg{
+		ID: formUserEditID,
+		Values: map[string]string{
+			"id":           "alice",
+			"email":        "alice2@example.com",
+			"display_name": "Alice",
+			"first_name":   "Alice",
+			"last_name":    "Smith",
+		},
+	})
+	raw := cmd()
+	if res, ok := raw.(mutationDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected mutation result: %#v", raw)
+	}
+	userArg, ok := capturedVars["user"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected variables.user map, got %#v", capturedVars)
+	}
+	if userArg["email"] != "alice2@example.com" {
+		t.Fatalf("expected email in patch, got %#v", userArg)
+	}
+	for _, omitted := range []string{"displayName", "firstName", "lastName"} {
+		if _, exists := userArg[omitted]; exists {
+			t.Fatalf("expected unchanged field %q to be omitted, got %#v", omitted, userArg)
+		}
+	}
+}
+
+func TestStaleAsyncMessagesDroppedAfterLogout(t *testing.T) {
+	app := NewApp(Options{
+		Config:   config.DefaultConfig(),
+		Registry: theme.NewRegistry(),
+		Client:   lldap.NewClient("https://example.com", lldap.WithToken("tok")),
+	})
+	oldGen := app.sessionGen
+
+	m, _ := app.Update(logoutDoneMsg{})
+	app = m.(App)
+	if app.opts.Client != nil || app.connected {
+		t.Fatal("expected logout to clear client and connected state")
+	}
+
+	// Stale DataLoadedMsg and mutationDoneMsg from prior session must be ignored cleanly.
+	m, _ = app.Update(DataLoadedMsg{
+		Users:      []lldap.User{{ID: "leaked"}},
+		sessionGen: oldGen,
+	})
+	app = m.(App)
+	if len(app.rawUsers) != 0 {
+		t.Fatalf("expected stale DataLoadedMsg to be dropped, got %+v", app.rawUsers)
+	}
+
+	m, _ = app.Update(mutationDoneMsg{
+		summary:    "stale",
+		refresh:    true,
+		sessionGen: oldGen,
+	})
+	app = m.(App)
+	if app.statusMsg == "stale" {
+		t.Fatal("expected stale mutationDoneMsg to be dropped")
 	}
 }

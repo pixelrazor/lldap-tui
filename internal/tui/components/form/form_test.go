@@ -50,7 +50,11 @@ func TestFormKeyboardValidationAndSubmit(t *testing.T) {
 	if m.IsOpen() || cmd == nil {
 		t.Fatal("expected valid submit to close modal and emit SubmitMsg")
 	}
-	res := cmd().(SubmitMsg)
+	raw := cmd()
+	res, ok := raw.(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", raw)
+	}
 	if res.ID != "user.create" || res.Values["id"] != "bob" || res.Values["email"] != "bob@example.com" {
 		t.Fatalf("unexpected SubmitMsg: %+v", res)
 	}
@@ -105,12 +109,16 @@ func TestFormReadOnlyPreservedAndMouseInteractions(t *testing.T) {
 	if got.IsOpen() || cmd == nil {
 		t.Fatal("expected clicking submit to emit SubmitMsg")
 	}
-	sub := cmd().(SubmitMsg)
+	raw := cmd()
+	sub, ok := raw.(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", raw)
+	}
 	if sub.Values["id"] != "alice" || sub.Values["display_name"] != "Alice" {
 		t.Fatalf("expected read-only id and editable value preserved, got %+v", sub.Values)
 	}
 
-	// Clicking outside cancels.
+	// Clicking outside a clean form cancels.
 	m.Open("user.edit", "Edit User", "Save", []FieldSpec{
 		{Key: "id", Label: "Username", Value: "alice", ReadOnly: true},
 	})
@@ -118,9 +126,62 @@ func TestFormReadOnlyPreservedAndMouseInteractions(t *testing.T) {
 	_ = m.View(100, 30, zones)
 	got, cmd = m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft}, zones)
 	if got.IsOpen() || cmd == nil {
-		t.Fatal("expected click outside to cancel modal")
+		t.Fatal("expected click outside to cancel clean modal")
 	}
-	if _, ok := cmd().(CancelledMsg); !ok {
-		t.Fatalf("expected CancelledMsg, got %T", cmd())
+	raw = cmd()
+	if _, ok := raw.(CancelledMsg); !ok {
+		t.Fatalf("expected CancelledMsg, got %T", raw)
+	}
+}
+
+func TestFormPasswordValidatorDirtyAndClose(t *testing.T) {
+	reg := theme.NewRegistry()
+	m := New(theme.BuildStyles(reg.Resolve("auto", true)))
+	m.Open("pw", "Set Password", "Save", []FieldSpec{
+		{Key: "pw", Label: "Password", Required: true, Password: true},
+		{Key: "confirm", Label: "Confirm", Required: true, Password: true},
+	})
+	m.SetFormValidator(func(vals map[string]string) error {
+		if vals["pw"] != vals["confirm"] {
+			return errors.New("passwords do not match")
+		}
+		return nil
+	})
+
+	// Passwords with leading/trailing spaces must not be trimmed.
+	m.fields[0].input.SetValue("  secret pw  ")
+	m.fields[1].input.SetValue("mismatch")
+
+	zones := layout.NewRegistry()
+	_ = m.View(100, 30, zones)
+
+	// Clicking outside when dirty must keep form open with warning.
+	got, cmd := m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft}, zones)
+	if !got.IsOpen() || cmd != nil || !strings.Contains(got.errMsg, "Unsaved") {
+		t.Fatalf("expected dirty click-outside guard, open=%v err=%q", got.IsOpen(), got.errMsg)
+	}
+
+	// Cross-field validator rejects mismatch.
+	got, cmd = got.submit()
+	if !got.IsOpen() || cmd != nil || !strings.Contains(got.errMsg, "match") {
+		t.Fatalf("expected validator error, open=%v err=%q", got.IsOpen(), got.errMsg)
+	}
+
+	// Matching password preserves whitespace.
+	got.fields[1].input.SetValue("  secret pw  ")
+	got, cmd = got.submit()
+	if got.IsOpen() || cmd == nil {
+		t.Fatal("expected valid submit to close modal")
+	}
+	raw := cmd()
+	sub, ok := raw.(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", raw)
+	}
+	if sub.Values["pw"] != "  secret pw  " {
+		t.Fatalf("expected password whitespace preserved, got %q", sub.Values["pw"])
+	}
+	if got.fields != nil || got.validator != nil {
+		t.Fatal("expected Close to release fields and validator")
 	}
 }

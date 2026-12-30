@@ -4,6 +4,8 @@
 package opaque
 
 import (
+	"bytes"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha512"
@@ -12,10 +14,10 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"slices"
 
 	"github.com/gtank/ristretto255"
 	"golang.org/x/crypto/argon2"
-	"golang.org/x/crypto/hkdf"
 )
 
 const (
@@ -131,8 +133,7 @@ func StartRegistration(password []byte, rng io.Reader) ([]byte, *RegistrationSta
 	if err != nil {
 		return nil, nil, err
 	}
-	pwCopy := make([]byte, len(password))
-	copy(pwCopy, password)
+	pwCopy := bytes.Clone(password)
 	return alpha.Bytes(), &RegistrationState{
 		password: pwCopy,
 		blind:    blind,
@@ -183,9 +184,9 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 	}
 	defer clientSK.Zero()
 
-	idU := lengthPrefix(clientPK, 2)
-	idS := lengthPrefix(serverPK, 2)
-	aad := concat(serverPK, idS, idU)
+	idU := lengthPrefix16(clientPK)
+	idS := lengthPrefix16(serverPK)
+	aad := slices.Concat(serverPK, idS, idU)
 
 	envHMAC, exportKey, err := sealEnvelopeRaw(randomizedPwd, envNonce[:], aad)
 	if err != nil {
@@ -194,8 +195,7 @@ func FinishRegistration(state *RegistrationState, registrationResponse []byte, r
 	defer clear(exportKey)
 
 	// RegistrationUpload wire format: client_s_pk (32) || masking_key (64) || nonce (32) || hmac (64).
-	upload := concat(clientPK, maskingKey, envNonce[:], envHMAC)
-	return upload, nil
+	return slices.Concat(clientPK, maskingKey, envNonce[:], envHMAC), nil
 }
 
 // StartLogin begins an OPAQUE login handshake for password.
@@ -226,18 +226,13 @@ func StartLogin(password []byte, rng io.Reader) ([]byte, *LoginState, error) {
 		return nil, nil, fmt.Errorf("opaque: generate client nonce: %w", err)
 	}
 
-	req := concat(alpha.Bytes(), clientNonce[:], ephPK)
-	pwCopy := make([]byte, len(password))
-	copy(pwCopy, password)
-	reqCopy := make([]byte, len(req))
-	copy(reqCopy, req)
-
+	req := slices.Concat(alpha.Bytes(), clientNonce[:], ephPK)
 	return req, &LoginState{
-		password:          pwCopy,
+		password:          bytes.Clone(password),
 		blind:             blind,
 		clientEphemeralSK: ephSK,
 		clientNonce:       clientNonce,
-		serializedReq:     reqCopy,
+		serializedReq:     bytes.Clone(req),
 	}, nil
 }
 
@@ -280,7 +275,7 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	defer clear(maskingKey)
 
 	// Unmask server_s_pk (32) || envelope (nonce 32 || hmac 64).
-	xorPad, err := hkdfExpandFromPRK(maskingKey, concat(maskingNonce, strCredentialRespPad), maskedRespLen)
+	xorPad, err := hkdfExpandFromPRK(maskingKey, slices.Concat(maskingNonce, strCredentialRespPad), maskedRespLen)
 	if err != nil {
 		return LoginFinishResult{}, err
 	}
@@ -306,9 +301,9 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	}
 	defer clientSSK.Zero()
 
-	idU := lengthPrefix(clientSPKBytes, 2)
-	idS := lengthPrefix(serverSPKBytes, 2)
-	aad := concat(serverSPKBytes, idS, idU)
+	idU := lengthPrefix16(clientSPKBytes)
+	idS := lengthPrefix16(serverSPKBytes)
+	aad := slices.Concat(serverSPKBytes, idS, idU)
 
 	expectedEnvHMAC, exportKey, err := sealEnvelopeRaw(randomizedPwd, envNonce, aad)
 	if err != nil {
@@ -330,7 +325,7 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 
 	th := sha512.New()
 	th.Write(strRFC)
-	th.Write(lengthPrefix(nil, 2)) // empty context
+	th.Write(lengthPrefix16(nil)) // empty context
 	th.Write(idU)
 	th.Write(state.serializedReq)
 	th.Write(idS)
@@ -344,9 +339,12 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 	defer clear(dh1)
 	defer clear(dh2)
 	defer clear(dh3)
-	ikm := concat(dh1, dh2, dh3)
+	ikm := slices.Concat(dh1, dh2, dh3)
 	defer clear(ikm)
-	prk := hkdf.Extract(sha512.New, ikm, nil)
+	prk, err := hkdf.Extract(sha512.New, ikm, nil)
+	if err != nil {
+		return LoginFinishResult{}, fmt.Errorf("opaque: hkdf extract: %w", err)
+	}
 	defer clear(prk)
 
 	handshakeSecret, err := hkdfExpandLabelFromPRK(prk, strHandshakeSecret, preambleHash)
@@ -385,7 +383,7 @@ func FinishLogin(state *LoginState, credentialResponse []byte) (LoginFinishResul
 		Message:    clientMAC,
 		SessionKey: sessionKey,
 		ExportKey:  exportKey,
-		ServerPK:   append([]byte(nil), serverSPKBytes...),
+		ServerPK:   bytes.Clone(serverSPKBytes),
 	}, nil
 }
 
@@ -398,7 +396,7 @@ func oprfBlind(input []byte, rng io.Reader) (*ristretto255.Scalar, *ristretto255
 	if err != nil {
 		return nil, nil, err
 	}
-	dst := concat(strVOPRFHashToGroup, voprfContextString(voprfModeBase))
+	dst := slices.Concat(strVOPRFHashToGroup, voprfContextString(voprfModeBase))
 	uniform, err := expandMessageXMD(sha512.New, input, dst, hashLen)
 	if err != nil {
 		blind.Zero()
@@ -418,11 +416,11 @@ func passwordDerivedKey(password []byte, blind *ristretto255.Scalar, beta *ristr
 	invBlind := ristretto255.NewScalar().Invert(blind)
 	defer invBlind.Zero()
 	unblinded := ristretto255.NewIdentityElement().ScalarMult(invBlind, beta)
-	finalizeDST := concat(strVOPRFFinalize, voprfContextString(voprfModeBase))
-	hashInput := concat(
-		lengthPrefix(password, 2),
-		lengthPrefix(unblinded.Bytes(), 2),
-		lengthPrefix(finalizeDST, 2),
+	finalizeDST := slices.Concat(strVOPRFFinalize, voprfContextString(voprfModeBase))
+	hashInput := slices.Concat(
+		lengthPrefix16(password),
+		lengthPrefix16(unblinded.Bytes()),
+		lengthPrefix16(finalizeDST),
 	)
 	defer clear(hashInput)
 	oprfOutput := sha512.Sum512(hashInput)
@@ -431,7 +429,7 @@ func passwordDerivedKey(password []byte, blind *ristretto255.Scalar, beta *ristr
 }
 
 func deriveStaticKeypair(randomPwd, nonce []byte) (*ristretto255.Scalar, []byte, error) {
-	seed, err := hkdfExpand(nil, randomPwd, concat(nonce, strPrivateKey), keyLen)
+	seed, err := hkdfExpand(nil, randomPwd, slices.Concat(nonce, strPrivateKey), keyLen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -450,14 +448,17 @@ func deriveStaticKeypair(randomPwd, nonce []byte) (*ristretto255.Scalar, []byte,
 }
 
 func sealEnvelopeRaw(key, nonce, aad []byte) ([]byte, []byte, error) {
-	prk := hkdf.Extract(sha512.New, key, nil)
+	prk, err := hkdf.Extract(sha512.New, key, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("opaque: hkdf extract: %w", err)
+	}
 	defer clear(prk)
-	hmacKey, err := hkdfExpandFromPRK(prk, concat(nonce, strAuthKey), hashLen)
+	hmacKey, err := hkdfExpandFromPRK(prk, slices.Concat(nonce, strAuthKey), hashLen)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer clear(hmacKey)
-	exportKey, err := hkdfExpandFromPRK(prk, concat(nonce, strExportKey), hashLen)
+	exportKey, err := hkdfExpandFromPRK(prk, slices.Concat(nonce, strExportKey), hashLen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -549,14 +550,17 @@ func expandMessageXMD(newHash func() hash.Hash, msg, dst []byte, lenInBytes int)
 }
 
 func hkdfExpand(salt, ikm, info []byte, length int) ([]byte, error) {
-	prk := hkdf.Extract(sha512.New, ikm, salt)
+	prk, err := hkdf.Extract(sha512.New, ikm, salt)
+	if err != nil {
+		return nil, fmt.Errorf("opaque: hkdf extract: %w", err)
+	}
+	defer clear(prk)
 	return hkdfExpandFromPRK(prk, info, length)
 }
 
 func hkdfExpandFromPRK(prk, info []byte, length int) ([]byte, error) {
-	r := hkdf.Expand(sha512.New, prk, info)
-	out := make([]byte, length)
-	if _, err := io.ReadFull(r, out); err != nil {
+	out, err := hkdf.Expand(sha512.New, prk, string(info), length)
+	if err != nil {
 		return nil, fmt.Errorf("opaque: hkdf expand: %w", err)
 	}
 	return out, nil
@@ -566,11 +570,11 @@ func hkdfExpandLabelFromPRK(prk, label, context []byte) ([]byte, error) {
 	if len(label)+len(strOpaqueLabelPrefix) > 255 || len(context) > 255 {
 		return nil, errors.New("opaque: hkdf label out of bounds")
 	}
-	opaqueLabel := concat(strOpaqueLabelPrefix, label)
+	opaqueLabel := slices.Concat(strOpaqueLabelPrefix, label)
 	hkdfLabel := make([]byte, 0, 2+1+len(opaqueLabel)+1+len(context))
 	hkdfLabel = append(hkdfLabel, byte(hashLen>>8), byte(hashLen))
-	hkdfLabel = append(hkdfLabel, lengthPrefix(opaqueLabel, 1)...)
-	hkdfLabel = append(hkdfLabel, lengthPrefix(context, 1)...)
+	hkdfLabel = append(hkdfLabel, lengthPrefix8(opaqueLabel)...)
+	hkdfLabel = append(hkdfLabel, lengthPrefix8(context)...)
 	return hkdfExpandFromPRK(prk, hkdfLabel, hashLen)
 }
 
@@ -580,28 +584,16 @@ func computeHMAC(key, data []byte) []byte {
 	return m.Sum(nil)
 }
 
-func lengthPrefix(b []byte, sizeBytes int) []byte {
-	out := make([]byte, sizeBytes+len(b))
-	switch sizeBytes {
-	case 1:
-		out[0] = byte(len(b))
-	case 2:
-		binary.BigEndian.PutUint16(out[:2], uint16(len(b)))
-	default:
-		panic("unsupported sizeBytes")
-	}
-	copy(out[sizeBytes:], b)
+func lengthPrefix8(b []byte) []byte {
+	out := make([]byte, 1+len(b))
+	out[0] = byte(len(b))
+	copy(out[1:], b)
 	return out
 }
 
-func concat(slices ...[]byte) []byte {
-	total := 0
-	for _, s := range slices {
-		total += len(s)
-	}
-	out := make([]byte, 0, total)
-	for _, s := range slices {
-		out = append(out, s...)
-	}
+func lengthPrefix16(b []byte) []byte {
+	out := make([]byte, 2+len(b))
+	binary.BigEndian.PutUint16(out[:2], uint16(len(b)))
+	copy(out[2:], b)
 	return out
 }

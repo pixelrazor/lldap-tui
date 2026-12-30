@@ -86,12 +86,7 @@ func (m *App) openResetStep2Form(url, token string) tea.Cmd {
 		{Key: "new_password", Label: "New Password", Placeholder: "min 8 characters", Required: true, Password: true, Validate: validateNewPassword},
 		{Key: "confirm_password", Label: "Confirm Password", Placeholder: "repeat new password", Required: true, Password: true},
 	})
-	m.form.SetFormValidator(func(vals map[string]string) error {
-		if vals["new_password"] != vals["confirm_password"] {
-			return errors.New("passwords do not match")
-		}
-		return nil
-	})
+	m.form.SetFormValidator(validatePasswordMatch)
 	return cmd
 }
 

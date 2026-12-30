@@ -147,35 +147,9 @@ func (c *Client) Login(ctx context.Context, username, password string) (AuthToke
 		Password: password,
 	}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return AuthTokens{}, fmt.Errorf("marshal login payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/auth/simple/login", bytes.NewReader(body))
-	if err != nil {
-		return AuthTokens{}, fmt.Errorf("build login request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return AuthTokens{}, fmt.Errorf("login request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := readBounded(resp.Body, maxResponseBytes)
-	if err != nil {
-		return AuthTokens{}, fmt.Errorf("read login response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AuthTokens{}, fmt.Errorf("login failed: %w", newHTTPStatusError(resp.StatusCode, respBody))
-	}
-
 	var tokens AuthTokens
-	if err := json.Unmarshal(respBody, &tokens); err != nil {
-		return AuthTokens{}, fmt.Errorf("decode login response: %w", err)
+	if err := c.postJSON(ctx, "/auth/simple/login", "", payload, &tokens); err != nil {
+		return AuthTokens{}, fmt.Errorf("login failed: %w", err)
 	}
 
 	c.SetTokens(tokens)

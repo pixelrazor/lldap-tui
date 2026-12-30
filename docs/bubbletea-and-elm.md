@@ -153,9 +153,9 @@ Bubble Tea v2 treats mouse input as typed messages alongside keyboard events—n
 
 `internal/tui/app.go` stays thin by composing **sub-models** in `internal/tui/components/` and `internal/tui/views/`:
 
-- **Messages flow down:** `App.Update` short-circuits both keyboard and mouse events to the active modal (`themepicker` → `confirm`) before chrome or the active view.
-- **Modals own both keyboard and mouse:** Take [`confirm.Model`](../internal/tui/components/confirm/confirm.go) and [`themepicker.Model`](../internal/tui/components/themepicker/themepicker.go) — each handles its own `tea.KeyPressMsg`, `tea.MouseMotionMsg`, `tea.MouseClickMsg` (including click-outside-to-dismiss when a hit lands outside its own zone prefix), and `tea.MouseWheelMsg`, and registers its own button/item zones inside `View(width, height, zones)`.
-- **Intents flow up:** Child views and modals never mutate `App`. Instead, they return a typed intent message such as `confirm.ResultMsg`, `themepicker.SelectedMsg`, `directory.ActivateMsg`, or `login.SuccessMsg`, and `App.Update` coordinates transitions, persistence, and toasts.
+- **Messages flow down:** `App.Update` routes both keyboard and mouse events through `dispatchActiveModal` in strict priority order (`themepicker` → `confirm` → `form` → `multiselect`) before chrome or the active view.
+- **Modals own both keyboard and mouse:** Take [`confirm.Model`](../internal/tui/components/confirm/confirm.go), [`form.Model`](../internal/tui/components/form/form.go), [`multiselect.Model`](../internal/tui/components/multiselect/multiselect.go), and [`themepicker.Model`](../internal/tui/components/themepicker/themepicker.go) — each handles its own `tea.KeyPressMsg`, `tea.MouseMotionMsg`, `tea.MouseClickMsg` (including click-outside-to-dismiss when a hit lands outside its own zone prefix), and `tea.MouseWheelMsg`, and registers its own button/field/item zones inside `View(width, height, zones)`.
+- **Intents flow up:** Child views and modals never mutate `App`. Instead, they return a typed intent message such as `confirm.ResultMsg`, `form.SubmitMsg`, `multiselect.SubmitMsg`, `themepicker.SelectedMsg`, `directory.ActivateMsg`, or `login.SuccessMsg`, and `App.Update` coordinates transitions, persistence, and toasts.
 - **Styles flow down:** Whenever the active theme changes, `App` pushes the new `theme.Styles` down so every view updates live.
 
 For the complete catalog of components, hit-zone IDs, and emitted messages, see [`internal/tui/README.md`](../internal/tui/README.md).

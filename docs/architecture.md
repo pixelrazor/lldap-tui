@@ -12,14 +12,15 @@ internal/
   config/                 # Persistent JSON config, defaults, env overrides
   logging/                # charm.land/log/v2 setup (stderr CLI / file TUI sink)
   session/                # Refresh token store (keyring + opt-in 0600 file / none)
-  lldap/                  # Pure-stdlib HTTP/GraphQL client matching LLDAP schema.graphql
-    opaque/               # Self-contained opaque-ke 0.7 client for HTTP passwords & OPAQUE login
+  lldap/                  # HTTP/GraphQL client, URL/HTTP safety (http_util.go), matching LLDAP schema.graphql
+    opaque/               # Self-contained opaque-ke 0.7 client (ristretto255 + x/crypto/argon2 + stdlib crypto/hkdf)
   theme/                  # Semantic Palette, presets, JSON loader, Lip Gloss v2 Styles
   tui/                    # Bubble Tea v2 UI — see internal/tui/README.md for component catalog
     app.go                # Root Bubble Tea v2 model & coordinator
+    demo.go               # In-memory demo dataset
     crud_*.go             # Users, Groups/memberships, OPAQUE password & reset handlers
     self_service.go       # Non-admin self-service policy & helpers
-    keys.go               # Global KeyMap implementing bubbles/v2/help.KeyMap
+    keys.go               # Global & contextual KeyMap implementing bubbles/v2/help.KeyMap
     messages.go           # Typed tea.Msg contracts across views & modals
     layout/               # Rect hit-zone registry for mouse click/hover/drag
     components/           # confirm, filter, form, multiselect, themepicker, toast
@@ -35,7 +36,7 @@ LLDAP issues a **1-day JWT** (`token`) and a **30-day refresh token** (`refreshT
 ```mermaid
 flowchart TD
     Start["Start lldap-tui"] --> HasURL{"Server URL set?"}
-    HasURL -- No --> LoginView["In-TUI Login View\n(URL + Username + Masked Password\nor Demo Mode)"]
+    HasURL -- No --> LoginView["In-TUI Login View\n(URL + Username + Masked Password\nOPAQUE toggle, Reset, or Demo Mode)"]
     HasURL -- Yes --> Cached{"Saved refresh token?"}
     Cached -- Yes --> Refresh["GET /auth/refresh"]
     Refresh -- "200 OK" --> Connected["Main TUI (Connected)"]
@@ -43,8 +44,10 @@ flowchart TD
     Cached -- No --> EnvPw
     EnvPw -- Yes --> SimpleLogin["POST /auth/simple/login"]
     EnvPw -- No --> LoginView
-    LoginView --> SimpleLogin
+    LoginView -- "Simple (default)" --> SimpleLogin
+    LoginView -- "OPAQUE toggle" --> OpaqueLogin["POST /auth/opaque/login/{start,finish}"]
     SimpleLogin -- Success --> Store{"token_storage policy"}
+    OpaqueLogin -- Success --> Store
     Store -- keyring --> Keyring["OS Keyring (2s timeout)"]
     Store -- file --> CacheFile["0600 session.json\n(explicit opt-in)"]
     Store -- none --> Memory["In-memory only"]
@@ -64,14 +67,14 @@ Best practices followed by modern Go CLIs (`gh`, `gcx`, XDG Base Directory spec)
 5. **In-memory only (`none`)** — never writes tokens anywhere.
 6. **Zero CLI/log leaks** — no `--password` CLI flag, and tokens are never logged even at `debug` level.
 
-### Why OPAQUE Is Isolated in Phase 3
+### OPAQUE Client (`internal/lldap/opaque`)
 
 Inspecting LLDAP's source reveals two distinct uses of OPAQUE (`opaque-ke = "0.7"`, a 2021 pre-RFC draft using Ristretto255 + TripleDH + SHA-512 + Argon2id with fixed salt `lldap_opaque_salt`):
 
-- **Login (`/auth/opaque/login/{start,finish}`):** Optional, since `/auth/simple/login` runs OPAQUE server-side and is safe over HTTPS.
+- **Login (`/auth/opaque/login/{start,finish}`):** Optional zero-knowledge toggle on the login screen alongside `/auth/simple/login`.
 - **Setting/Changing Passwords (`/auth/opaque/register/{start,finish}`):** LLDAP has **no** GraphQL mutation and **no** `/auth/simple/...` endpoint for passwords. The only alternatives are OPAQUE registration over HTTP(S) or LDAP Password Modify (`RFC 3062`) over port `3890`/LDAPS.
 
-Keeping auth behind a clean seam in `internal/lldap` lets us ship fast, clean daily workflows now and add a container-tested `internal/lldap/opaque` package in Phase 3.
+The self-contained `internal/lldap/opaque` package uses `github.com/gtank/ristretto255`, `golang.org/x/crypto/argon2`, and stdlib `crypto/hkdf`, keeping the core GraphQL client free of heavy dependencies and verified against a real `lldap/lldap:stable` Docker container.
 
 ## First-Class Mouse Support (`micro`-Inspired UX)
 
@@ -85,7 +88,7 @@ Inspired by the effortless feel of the [`micro`](https://micro-editor.github.io/
   - Scroll whichever pane the cursor is over **without clicking to focus first**
   - Drag the split-pane border to resize list vs. detail panes
   - Subtle hover highlights on clickable targets
-  - Click outside a modal to dismiss it cleanly; click any form input to focus it
+  - Click outside a modal to dismiss it cleanly (dirty forms warn first to protect unsaved input); click any form input to focus it
 
 ### How It Works Under the Hood
 
@@ -93,8 +96,8 @@ Inspired by the effortless feel of the [`micro`](https://micro-editor.github.io/
 2. **Reverse z-order hit-testing**: `Registry.Hit(x, y)` walks recorded zones in **reverse registration order** so the last-registered zone wins:
    - Top chrome (`header.theme`, `header.auth`, `tab.0`–`tab.2`) registers first.
    - Pane containers (`pane.list`, `pane.detail`, `pane.divider`) **must** register before child rows (`list.row.<idx>`).
-   - Modal overlays (`modal.confirm`, `modal.themepicker`, then their buttons/items) **must** register last so they intercept events above everything underneath.
-3. **Self-contained modal & view input encapsulation**: Interactive modals (`confirm`, `themepicker`) and views (`login`, `directory`) wrap **both** keyboard (`tea.KeyPressMsg`) and mouse (`tea.MouseMotionMsg`, `tea.MouseClickMsg`, `tea.MouseWheelMsg`) handling in their own `Update(msg, zones)` and register their own bounds + child controls in `View(..., zones)`. Root `App.Update` short-circuits key and mouse events to the active modal (`themepicker` → `confirm`) first; modals implement click-outside-to-dismiss by checking whether the hit falls outside their own zone prefix (`modal.confirm`/`confirm.*`, `modal.themepicker`/`themepicker.*`).
+   - Modal overlays (`modal.confirm`, `modal.form`, `modal.multiselect`, `modal.themepicker`, then their buttons/fields/items) **must** register last so they intercept events above everything underneath.
+3. **Self-contained modal & view input encapsulation**: Interactive modals (`themepicker`, `confirm`, `form`, `multiselect`) and views (`login`, `directory`) wrap **both** keyboard (`tea.KeyPressMsg`) and mouse (`tea.MouseMotionMsg`, `tea.MouseClickMsg`, `tea.MouseWheelMsg`) handling in their own `Update(msg, zones)` and register their own bounds + child controls in `View(..., zones)`. Root `App.Update` routes events through `dispatchActiveModal` in strict priority order (`themepicker` → `confirm` → `form` → `multiselect`); modals implement click-outside-to-dismiss by checking whether the hit falls outside their own zone prefix (`modal.*` / `<component>.*`).
 4. **Absolute screen coordinates via `originY`**: Sub-views rendered beneath top chrome (header, tab bar, optional filter bar) accept an `originY` row offset in `View(...)` so every registered `Rect` matches real terminal coordinates.
 5. **Divider drag & scroll-under-cursor**: `App` handles dragging the 3-column `pane.divider` grab target (`draggingDivider`, clamping `splitRatio` to `[0.22, 0.65]`, ending on `tea.MouseReleaseMsg`). `directory.Model` routes `tea.MouseWheelMsg` to `pane.detail` vs. `pane.list` based on cursor hit without requiring a click to focus.
 

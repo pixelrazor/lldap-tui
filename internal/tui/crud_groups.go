@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,10 +139,9 @@ func (m *App) openGroupMembersModal() tea.Cmd {
 }
 
 func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
-	switch {
-	case msg.ID == formGroupCreateID:
+	if msg.ID == formGroupCreateID {
 		name := msg.Values["display_name"]
-		if !m.connected || m.opts.Client == nil {
+		if m.isDemo() {
 			nextID := 1
 			for _, g := range m.rawGroups {
 				if g.ID >= nextID {
@@ -154,8 +154,7 @@ func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 				CreationDate: time.Now().UTC().Format(time.RFC3339),
 			})
 			m.refreshViewItems()
-			m.statusMsg = "Created group " + name
-			return m.toast.Show("Created group "+name, toast.KindInfo, defaultToastWindow)
+			return m.notifyInfo("Created group " + name)
 		}
 		client := m.opts.Client
 		timeout := m.requestTimeout()
@@ -166,76 +165,63 @@ func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			_, err := client.CreateGroup(ctx, name)
 			return mutationDoneMsg{summary: "Created group " + name, err: err, refresh: err == nil, sessionGen: gen}
 		}
-
-	case strings.HasPrefix(msg.ID, formGroupEditPrefix):
-		groupID, err := strconv.Atoi(strings.TrimPrefix(msg.ID, formGroupEditPrefix))
-		if err != nil {
-			return m.toast.Show("Invalid group ID", toast.KindError, defaultToastWindow)
-		}
-		if g, ok := m.findGroup(groupID); ok && lldap.IsProtectedGroup(g.DisplayName) {
-			return m.toast.Show("Built-in group "+g.DisplayName+" cannot be renamed", toast.KindWarn, defaultToastWindow)
-		}
-		name := msg.Values["display_name"]
-		if lldap.IsProtectedGroup(name) {
-			return m.toast.Show("Group name cannot use the reserved lldap_ prefix", toast.KindWarn, defaultToastWindow)
-		}
-		if !m.connected || m.opts.Client == nil {
-			for i := range m.rawGroups {
-				if m.rawGroups[i].ID == groupID {
-					m.rawGroups[i].DisplayName = name
-					break
-				}
-			}
-			for ui := range m.rawUsers {
-				for gi := range m.rawUsers[ui].Groups {
-					if m.rawUsers[ui].Groups[gi].ID == groupID {
-						m.rawUsers[ui].Groups[gi].DisplayName = name
-					}
-				}
-			}
-			m.refreshViewItems()
-			m.statusMsg = "Renamed group to " + name
-			return m.toast.Show("Renamed group to "+name, toast.KindInfo, defaultToastWindow)
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		input := lldap.UpdateGroupInput{ID: groupID, DisplayName: &name}
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			err := client.UpdateGroup(ctx, input)
-			return mutationDoneMsg{summary: "Renamed group to " + name, err: err, refresh: err == nil, sessionGen: gen}
-		}
 	}
-	return nil
+
+	rawID, ok := strings.CutPrefix(msg.ID, formGroupEditPrefix)
+	if !ok {
+		return nil
+	}
+	groupID, err := strconv.Atoi(rawID)
+	if err != nil {
+		return m.toast.Show("Invalid group ID", toast.KindError, defaultToastWindow)
+	}
+	if g, found := m.findGroup(groupID); found && lldap.IsProtectedGroup(g.DisplayName) {
+		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be renamed", toast.KindWarn, defaultToastWindow)
+	}
+	name := msg.Values["display_name"]
+	if lldap.IsProtectedGroup(name) {
+		return m.toast.Show("Group name cannot use the reserved lldap_ prefix", toast.KindWarn, defaultToastWindow)
+	}
+	if m.isDemo() {
+		for i := range m.rawGroups {
+			if m.rawGroups[i].ID == groupID {
+				m.rawGroups[i].DisplayName = name
+				break
+			}
+		}
+		for ui := range m.rawUsers {
+			for gi := range m.rawUsers[ui].Groups {
+				if m.rawUsers[ui].Groups[gi].ID == groupID {
+					m.rawUsers[ui].Groups[gi].DisplayName = name
+				}
+			}
+		}
+		m.refreshViewItems()
+		return m.notifyInfo("Renamed group to " + name)
+	}
+	client := m.opts.Client
+	timeout := m.requestTimeout()
+	gen := m.sessionGen
+	input := lldap.UpdateGroupInput{ID: groupID, DisplayName: &name}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		err := client.UpdateGroup(ctx, input)
+		return mutationDoneMsg{summary: "Renamed group to " + name, err: err, refresh: err == nil, sessionGen: gen}
+	}
 }
 
 func (m *App) handleGroupDeleteConfirm(groupID int) tea.Cmd {
 	if g, ok := m.findGroup(groupID); ok && lldap.IsProtectedGroup(g.DisplayName) {
 		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be deleted", toast.KindWarn, defaultToastWindow)
 	}
-	if !m.connected || m.opts.Client == nil {
-		filtered := m.rawGroups[:0]
-		for _, g := range m.rawGroups {
-			if g.ID != groupID {
-				filtered = append(filtered, g)
-			}
-		}
-		m.rawGroups = filtered
+	if m.isDemo() {
+		m.rawGroups = slices.DeleteFunc(m.rawGroups, func(g lldap.Group) bool { return g.ID == groupID })
 		for ui := range m.rawUsers {
-			groups := m.rawUsers[ui].Groups[:0]
-			for _, g := range m.rawUsers[ui].Groups {
-				if g.ID != groupID {
-					groups = append(groups, g)
-				}
-			}
-			m.rawUsers[ui].Groups = groups
+			m.rawUsers[ui].Groups = slices.DeleteFunc(m.rawUsers[ui].Groups, func(g lldap.Group) bool { return g.ID == groupID })
 		}
 		m.refreshViewItems()
-		summary := fmt.Sprintf("Deleted group %d", groupID)
-		m.statusMsg = summary
-		return m.toast.Show(summary, toast.KindInfo, defaultToastWindow)
+		return m.notifyInfo(fmt.Sprintf("Deleted group %d", groupID))
 	}
 	client := m.opts.Client
 	timeout := m.requestTimeout()
@@ -248,175 +234,125 @@ func (m *App) handleGroupDeleteConfirm(groupID int) tea.Cmd {
 	}
 }
 
+type membershipChange struct {
+	userID  string
+	groupID int
+	add     bool
+}
+
+func (m *App) applyMembershipChanges(label string, changes []membershipChange, parseErrs []error) tea.Cmd {
+	if m.isDemo() {
+		var added, removed int
+		for _, ch := range changes {
+			m.setMembershipDemo(ch.userID, ch.groupID, ch.add)
+			if ch.add {
+				added++
+			} else {
+				removed++
+			}
+		}
+		m.refreshViewItems()
+		return m.notifyInfo(fmt.Sprintf("Updated %s (+%d / -%d)", label, added, removed))
+	}
+
+	client := m.opts.Client
+	timeout := m.requestTimeout()
+	gen := m.sessionGen
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var appliedAdd, appliedRem int
+		errs := slices.Clone(parseErrs)
+		for _, ch := range changes {
+			var err error
+			if ch.add {
+				err = client.AddUserToGroup(ctx, ch.userID, ch.groupID)
+			} else {
+				err = client.RemoveUserFromGroup(ctx, ch.userID, ch.groupID)
+			}
+			if err != nil {
+				op := "remove"
+				if ch.add {
+					op = "add"
+				}
+				errs = append(errs, fmt.Errorf("%s %s/%d: %w", op, ch.userID, ch.groupID, err))
+				continue
+			}
+			if ch.add {
+				appliedAdd++
+			} else {
+				appliedRem++
+			}
+		}
+		summary := fmt.Sprintf("Updated %s (+%d / -%d)", label, appliedAdd, appliedRem)
+		if len(errs) > 0 {
+			return mutationDoneMsg{
+				summary:    summary,
+				err:        fmt.Errorf("partial membership update (+%d / -%d applied): %w", appliedAdd, appliedRem, errors.Join(errs...)),
+				refresh:    appliedAdd+appliedRem > 0,
+				sessionGen: gen,
+			}
+		}
+		return mutationDoneMsg{summary: summary, refresh: true, sessionGen: gen}
+	}
+}
+
 func (m *App) handleMembershipSubmit(msg multiselect.SubmitMsg) tea.Cmd {
 	if len(msg.Added) == 0 && len(msg.Removed) == 0 {
 		return nil
 	}
 
-	switch {
-	case strings.HasPrefix(msg.ID, multiUserPrefix):
-		userID := strings.TrimPrefix(msg.ID, multiUserPrefix)
-		if !m.connected || m.opts.Client == nil {
-			var appliedAdd, appliedRem int
-			for _, rawID := range msg.Added {
-				if gid, err := strconv.Atoi(rawID); err == nil {
-					m.setMembershipDemo(userID, gid, true)
-					appliedAdd++
-				}
-			}
-			for _, rawID := range msg.Removed {
-				if gid, err := strconv.Atoi(rawID); err == nil {
-					m.setMembershipDemo(userID, gid, false)
-					appliedRem++
-				}
-			}
-			m.refreshViewItems()
-			summary := fmt.Sprintf("Updated groups for %s (+%d / -%d)", userID, appliedAdd, appliedRem)
-			m.statusMsg = summary
-			return m.toast.Show(summary, toast.KindInfo, defaultToastWindow)
-		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		added := append([]string(nil), msg.Added...)
-		removed := append([]string(nil), msg.Removed...)
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var appliedAdd, appliedRem int
-			var errs []error
-			for _, rawID := range added {
+	if userID, ok := strings.CutPrefix(msg.ID, multiUserPrefix); ok {
+		var changes []membershipChange
+		var parseErrs []error
+		collect := func(ids []string, add bool) {
+			for _, rawID := range ids {
 				gid, err := strconv.Atoi(rawID)
 				if err != nil {
-					errs = append(errs, fmt.Errorf("invalid group id %q: %w", rawID, err))
+					parseErrs = append(parseErrs, fmt.Errorf("invalid group id %q: %w", rawID, err))
 					continue
 				}
-				if err := client.AddUserToGroup(ctx, userID, gid); err != nil {
-					errs = append(errs, fmt.Errorf("add to group %d: %w", gid, err))
-					continue
-				}
-				appliedAdd++
+				changes = append(changes, membershipChange{userID: userID, groupID: gid, add: add})
 			}
-			for _, rawID := range removed {
-				gid, err := strconv.Atoi(rawID)
-				if err != nil {
-					errs = append(errs, fmt.Errorf("invalid group id %q: %w", rawID, err))
-					continue
-				}
-				if err := client.RemoveUserFromGroup(ctx, userID, gid); err != nil {
-					errs = append(errs, fmt.Errorf("remove from group %d: %w", gid, err))
-					continue
-				}
-				appliedRem++
-			}
-			summary := fmt.Sprintf("Updated groups for %s (+%d / -%d)", userID, appliedAdd, appliedRem)
-			if len(errs) > 0 {
-				return mutationDoneMsg{
-					summary:    summary,
-					err:        fmt.Errorf("partial membership update (+%d / -%d applied): %w", appliedAdd, appliedRem, errors.Join(errs...)),
-					refresh:    appliedAdd+appliedRem > 0,
-					sessionGen: gen,
-				}
-			}
-			return mutationDoneMsg{summary: summary, refresh: true, sessionGen: gen}
 		}
+		collect(msg.Added, true)
+		collect(msg.Removed, false)
+		return m.applyMembershipChanges("groups for "+userID, changes, parseErrs)
+	}
 
-	case strings.HasPrefix(msg.ID, multiGroupPrefix):
-		groupID, err := strconv.Atoi(strings.TrimPrefix(msg.ID, multiGroupPrefix))
+	if rawGID, ok := strings.CutPrefix(msg.ID, multiGroupPrefix); ok {
+		groupID, err := strconv.Atoi(rawGID)
 		if err != nil {
 			return m.toast.Show("Invalid group ID", toast.KindError, defaultToastWindow)
 		}
-		if !m.connected || m.opts.Client == nil {
-			for _, userID := range msg.Added {
-				m.setMembershipDemo(userID, groupID, true)
-			}
-			for _, userID := range msg.Removed {
-				m.setMembershipDemo(userID, groupID, false)
-			}
-			m.refreshViewItems()
-			summary := fmt.Sprintf("Updated members (+%d / -%d)", len(msg.Added), len(msg.Removed))
-			m.statusMsg = summary
-			return m.toast.Show(summary, toast.KindInfo, defaultToastWindow)
+		changes := make([]membershipChange, 0, len(msg.Added)+len(msg.Removed))
+		for _, userID := range msg.Added {
+			changes = append(changes, membershipChange{userID: userID, groupID: groupID, add: true})
 		}
-		client := m.opts.Client
-		timeout := m.requestTimeout()
-		gen := m.sessionGen
-		added := append([]string(nil), msg.Added...)
-		removed := append([]string(nil), msg.Removed...)
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var appliedAdd, appliedRem int
-			var errs []error
-			for _, userID := range added {
-				if err := client.AddUserToGroup(ctx, userID, groupID); err != nil {
-					errs = append(errs, fmt.Errorf("add %s: %w", userID, err))
-					continue
-				}
-				appliedAdd++
-			}
-			for _, userID := range removed {
-				if err := client.RemoveUserFromGroup(ctx, userID, groupID); err != nil {
-					errs = append(errs, fmt.Errorf("remove %s: %w", userID, err))
-					continue
-				}
-				appliedRem++
-			}
-			summary := fmt.Sprintf("Updated members (+%d / -%d)", appliedAdd, appliedRem)
-			if len(errs) > 0 {
-				return mutationDoneMsg{
-					summary:    summary,
-					err:        fmt.Errorf("partial membership update (+%d / -%d applied): %w", appliedAdd, appliedRem, errors.Join(errs...)),
-					refresh:    appliedAdd+appliedRem > 0,
-					sessionGen: gen,
-				}
-			}
-			return mutationDoneMsg{summary: summary, refresh: true, sessionGen: gen}
+		for _, userID := range msg.Removed {
+			changes = append(changes, membershipChange{userID: userID, groupID: groupID, add: false})
 		}
+		return m.applyMembershipChanges("members", changes, nil)
 	}
+
 	return nil
 }
 
 func (m *App) setMembershipDemo(userID string, groupID int, add bool) {
-	uIdx, gIdx := -1, -1
-	for i := range m.rawUsers {
-		if m.rawUsers[i].ID == userID {
-			uIdx = i
-			break
-		}
-	}
-	for i := range m.rawGroups {
-		if m.rawGroups[i].ID == groupID {
-			gIdx = i
-			break
-		}
-	}
+	uIdx := slices.IndexFunc(m.rawUsers, func(u lldap.User) bool { return u.ID == userID })
+	gIdx := slices.IndexFunc(m.rawGroups, func(g lldap.Group) bool { return g.ID == groupID })
 	if uIdx < 0 || gIdx < 0 {
 		return
 	}
 
 	if add {
-		hasGroup := false
-		for _, g := range m.rawUsers[uIdx].Groups {
-			if g.ID == groupID {
-				hasGroup = true
-				break
-			}
-		}
-		if !hasGroup {
+		if !slices.ContainsFunc(m.rawUsers[uIdx].Groups, func(g lldap.Group) bool { return g.ID == groupID }) {
 			m.rawUsers[uIdx].Groups = append(m.rawUsers[uIdx].Groups, lldap.Group{
 				ID:          m.rawGroups[gIdx].ID,
 				DisplayName: m.rawGroups[gIdx].DisplayName,
 			})
 		}
-		hasUser := false
-		for _, u := range m.rawGroups[gIdx].Users {
-			if u.ID == userID {
-				hasUser = true
-				break
-			}
-		}
-		if !hasUser {
+		if !slices.ContainsFunc(m.rawGroups[gIdx].Users, func(u lldap.User) bool { return u.ID == userID }) {
 			m.rawGroups[gIdx].Users = append(m.rawGroups[gIdx].Users, lldap.User{
 				ID:          m.rawUsers[uIdx].ID,
 				DisplayName: m.rawUsers[uIdx].DisplayName,
@@ -426,19 +362,6 @@ func (m *App) setMembershipDemo(userID string, groupID int, add bool) {
 		return
 	}
 
-	groups := m.rawUsers[uIdx].Groups[:0]
-	for _, g := range m.rawUsers[uIdx].Groups {
-		if g.ID != groupID {
-			groups = append(groups, g)
-		}
-	}
-	m.rawUsers[uIdx].Groups = groups
-
-	users := m.rawGroups[gIdx].Users[:0]
-	for _, u := range m.rawGroups[gIdx].Users {
-		if u.ID != userID {
-			users = append(users, u)
-		}
-	}
-	m.rawGroups[gIdx].Users = users
+	m.rawUsers[uIdx].Groups = slices.DeleteFunc(m.rawUsers[uIdx].Groups, func(g lldap.Group) bool { return g.ID == groupID })
+	m.rawGroups[gIdx].Users = slices.DeleteFunc(m.rawGroups[gIdx].Users, func(u lldap.User) bool { return u.ID == userID })
 }
