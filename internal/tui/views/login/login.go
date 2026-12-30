@@ -23,12 +23,14 @@ const (
 	fieldUser
 	fieldPassword
 	fieldRemember
+	fieldOpaque
 	fieldSubmit
 	fieldDemo
+	fieldReset
 	fieldCount
 )
 
-// SuccessMsg is emitted after [lldap.Client.Login] succeeds.
+// SuccessMsg is emitted after [lldap.Client.Login] or [lldap.Client.LoginOPAQUE] succeeds.
 type SuccessMsg struct {
 	URL      string
 	Username string
@@ -39,6 +41,12 @@ type SuccessMsg struct {
 
 // DemoMsg is emitted when the user chooses to explore in demo mode.
 type DemoMsg struct{}
+
+// ResetRequestedMsg is emitted when the user clicks Reset Password on the login screen.
+type ResetRequestedMsg struct {
+	URL      string
+	Username string
+}
 
 type loginResultMsg struct {
 	url      string
@@ -65,11 +73,12 @@ type Model struct {
 	userInput textinput.Model
 	passInput textinput.Model
 
-	focused  int
-	hovered  string
-	remember bool
-	busy     bool
-	errMsg   string
+	focused     int
+	hovered     string
+	remember    bool
+	opaqueLogin bool
+	busy        bool
+	errMsg      string
 
 	timeout       time.Duration
 	storagePolicy session.Policy
@@ -226,11 +235,19 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			_ = m.setFocus(fieldRemember)
 			m.remember = !m.remember
 			return m, nil
+		case "login.opaque":
+			_ = m.setFocus(fieldOpaque)
+			m.opaqueLogin = !m.opaqueLogin
+			return m, nil
 		case "login.submit":
 			_ = m.setFocus(fieldSubmit)
 			return m.submit()
 		case "login.demo":
 			return m, func() tea.Msg { return DemoMsg{} }
+		case "login.reset":
+			url := strings.TrimSpace(m.urlInput.Value())
+			user := strings.TrimSpace(m.userInput.Value())
+			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
 		}
 		return m, nil
 
@@ -245,17 +262,32 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			return m, m.setFocus(m.focused - 1)
 		case "ctrl+d":
 			return m, func() tea.Msg { return DemoMsg{} }
-		case " ":
-			if m.focused == fieldRemember {
+		case "ctrl+r":
+			url := strings.TrimSpace(m.urlInput.Value())
+			user := strings.TrimSpace(m.userInput.Value())
+			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
+		case " ", "space":
+			switch m.focused {
+			case fieldRemember:
 				m.remember = !m.remember
+				return m, nil
+			case fieldOpaque:
+				m.opaqueLogin = !m.opaqueLogin
 				return m, nil
 			}
 		case "enter":
 			switch m.focused {
 			case fieldDemo:
 				return m, func() tea.Msg { return DemoMsg{} }
+			case fieldReset:
+				url := strings.TrimSpace(m.urlInput.Value())
+				user := strings.TrimSpace(m.userInput.Value())
+				return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
 			case fieldRemember:
 				m.remember = !m.remember
+				return m, nil
+			case fieldOpaque:
+				m.opaqueLogin = !m.opaqueLogin
 				return m, nil
 			case fieldURL:
 				return m, m.setFocus(fieldUser)
@@ -302,13 +334,22 @@ func (m Model) submit() (Model, tea.Cmd) {
 	m.busy = true
 	m.errMsg = ""
 	remember := m.remember && m.storagePolicy != session.PolicyNone
+	useOpaque := m.opaqueLogin
 	timeout := m.timeout
 
 	return m, func() tea.Msg {
 		client := lldap.NewClient(url, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		tokens, err := client.Login(ctx, username, password)
+		var (
+			tokens lldap.AuthTokens
+			err    error
+		)
+		if useOpaque {
+			tokens, err = client.LoginOPAQUE(ctx, username, password)
+		} else {
+			tokens, err = client.Login(ctx, username, password)
+		}
 		return loginResultMsg{
 			url:      url,
 			username: username,
@@ -350,6 +391,15 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		rememberLine = m.styles.ListHover.Render(fmt.Sprintf("%s Remember session (%s)", checkMark, m.storageLabel()))
 	}
 
+	opaqueMark := "[ ]"
+	if m.opaqueLogin {
+		opaqueMark = "[x]"
+	}
+	opaqueLine := m.styles.Checkbox.Render(fmt.Sprintf("%s Use OPAQUE login (zero-knowledge)", opaqueMark))
+	if m.focused == fieldOpaque || m.hovered == "login.opaque" {
+		opaqueLine = m.styles.ListHover.Render(fmt.Sprintf("%s Use OPAQUE login (zero-knowledge)", opaqueMark))
+	}
+
 	submitLabel := "Sign In"
 	if m.busy {
 		submitLabel = "Signing in..."
@@ -368,9 +418,17 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		demoStyle = m.styles.ButtonHover
 	}
 
+	resetStyle := m.styles.Button
+	if m.focused == fieldReset {
+		resetStyle = m.styles.ButtonActive
+	} else if m.hovered == "login.reset" {
+		resetStyle = m.styles.ButtonHover
+	}
+
 	submitBtn := submitStyle.Render(submitLabel)
 	demoBtn := demoStyle.Render("Demo Mode")
-	buttons := lipgloss.JoinHorizontal(lipgloss.Center, submitBtn, "  ", demoBtn)
+	resetBtn := resetStyle.Render("Reset Password")
+	buttons := lipgloss.JoinHorizontal(lipgloss.Center, submitBtn, "  ", demoBtn, "  ", resetBtn)
 
 	lines := []string{
 		m.styles.ModalTitle.Render("◈ Sign in to LLDAP"),
@@ -384,6 +442,7 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		m.passInput.View(),
 		"",
 		rememberLine,
+		opaqueLine,
 	}
 
 	if m.storageHint != "" {
@@ -392,9 +451,9 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	if m.errMsg != "" {
 		lines = append(lines, "", m.styles.BadgeErr.Render("ERROR")+" "+m.styles.DetailValue.Render(m.errMsg))
 	}
-	lines = append(lines, "", buttons, "", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • T themes"))
+	lines = append(lines, "", buttons, "", m.styles.Muted.Render("tab/click focus • enter submit • ctrl+d demo • ctrl+r reset • T themes"))
 
-	box := m.styles.Modal.Width(50).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	box := m.styles.Modal.Width(56).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 	bw, bh := lipgloss.Size(box)
 	ox := max((width-bw)/2, 0)
 	oy := max((height-bh)/2, 0)
@@ -408,8 +467,9 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		zones.Register("login.user", layout.Rect{X: innerX, Y: baseY + 3, W: innerW, H: 2})
 		zones.Register("login.pass", layout.Rect{X: innerX, Y: baseY + 6, W: innerW, H: 2})
 		zones.Register("login.remember", layout.Rect{X: innerX, Y: baseY + 9, W: innerW, H: 1})
+		zones.Register("login.opaque", layout.Rect{X: innerX, Y: baseY + 10, W: innerW, H: 1})
 
-		btnY := baseY + 11
+		btnY := baseY + 12
 		if m.storageHint != "" {
 			btnY++
 		}
@@ -418,8 +478,10 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 		}
 		sw := lipgloss.Width(submitBtn)
 		dw := lipgloss.Width(demoBtn)
+		rw := lipgloss.Width(resetBtn)
 		zones.Register("login.submit", layout.Rect{X: innerX, Y: btnY, W: sw, H: 1})
 		zones.Register("login.demo", layout.Rect{X: innerX + sw + 2, Y: btnY, W: dw, H: 1})
+		zones.Register("login.reset", layout.Rect{X: innerX + sw + 2 + dw + 2, Y: btnY, W: rw, H: 1})
 	}
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)

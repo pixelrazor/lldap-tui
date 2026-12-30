@@ -454,6 +454,31 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.enterDemoMode()
 		return m, tea.Batch(toastCmd, m.toast.Show("Exploring demo data", toast.KindInfo, defaultToastWindow))
 
+	case login.ResetRequestedMsg:
+		return m, tea.Batch(toastCmd, m.handleResetRequested(msg))
+
+	case resetSettingsMsg:
+		if msg.err != nil {
+			return m, tea.Batch(toastCmd, m.toast.Show("Could not check server settings: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+		}
+		if !msg.enabled {
+			return m, tea.Batch(toastCmd, m.toast.Show("Password reset is not enabled on this server", toast.KindWarn, defaultToastWindow))
+		}
+		return m, tea.Batch(toastCmd, m.openResetStep1Form(msg.url, msg.username))
+
+	case resetStep1DoneMsg:
+		if msg.err != nil {
+			return m, tea.Batch(toastCmd, m.toast.Show("Reset email failed: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+		}
+		return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url))
+
+	case resetDoneMsg:
+		if msg.err != nil {
+			return m, tea.Batch(toastCmd, m.toast.Show("Password reset failed: "+msg.err.Error(), toast.KindError, defaultToastWindow))
+		}
+		m.statusMsg = "Password reset complete for " + msg.userID
+		return m, tea.Batch(toastCmd, m.toast.Show(m.statusMsg, toast.KindInfo, defaultToastWindow))
+
 	case logoutDoneMsg:
 		m.opts.Client = nil
 		m.connected = false
@@ -503,6 +528,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, m.handleGroupFormSubmit(msg))
 		case strings.HasPrefix(msg.ID, formPasswordPrefix):
 			return m, tea.Batch(toastCmd, m.handlePasswordFormSubmit(msg))
+		case msg.ID == formResetStep1ID || msg.ID == formResetStep2ID:
+			return m, tea.Batch(toastCmd, m.handleResetFormSubmit(msg))
 		default:
 			return m, tea.Batch(toastCmd, m.handleUserFormSubmit(msg))
 		}
