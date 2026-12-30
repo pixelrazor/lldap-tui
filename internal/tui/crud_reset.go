@@ -1,0 +1,116 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/pixelrazor/lldap-tui/internal/lldap"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/form"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/toast"
+	"github.com/pixelrazor/lldap-tui/internal/tui/views/login"
+)
+
+const (
+	formResetStep1ID = "reset.step1"
+	formResetStep2ID = "reset.step2"
+)
+
+type resetSettingsMsg struct {
+	url      string
+	username string
+	enabled  bool
+	err      error
+}
+
+type resetStep1DoneMsg struct {
+	url string
+	err error
+}
+
+type resetDoneMsg struct {
+	userID string
+	err    error
+}
+
+func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
+	url := strings.TrimSpace(msg.URL)
+	if url == "" {
+		url = m.currentURL
+	}
+	if url == "" {
+		return m.toast.Show("Enter a server URL first to reset your password", toast.KindWarn, defaultToastWindow)
+	}
+	timeout := m.requestTimeout()
+	username := strings.TrimSpace(msg.Username)
+	return func() tea.Msg {
+		client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		settings, err := client.GetSettings(ctx)
+		return resetSettingsMsg{
+			url:      url,
+			username: username,
+			enabled:  settings.PasswordResetEnabled,
+			err:      err,
+		}
+	}
+}
+
+func (m *App) openResetStep1Form(url, username string) tea.Cmd {
+	return m.form.Open(formResetStep1ID, "Reset Password (Step 1/2)", "Send Reset Email", []form.FieldSpec{
+		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
+		{Key: "username", Label: "Username or Email", Value: username, Placeholder: "alice or alice@example.com", Required: true},
+	})
+}
+
+func (m *App) openResetStep2Form(url string) tea.Cmd {
+	cmd := m.form.Open(formResetStep2ID, "Reset Password (Step 2/2)", "Set New Password", []form.FieldSpec{
+		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
+		{Key: "token", Label: "Reset Token", Placeholder: "token from email", Required: true},
+		{Key: "new_password", Label: "New Password", Placeholder: "min 8 characters", Required: true, Password: true, Validate: validateNewPassword},
+		{Key: "confirm_password", Label: "Confirm Password", Placeholder: "repeat new password", Required: true, Password: true},
+	})
+	m.form.SetFormValidator(func(vals map[string]string) error {
+		if vals["new_password"] != vals["confirm_password"] {
+			return errors.New("passwords do not match")
+		}
+		return nil
+	})
+	return cmd
+}
+
+func (m *App) handleResetFormSubmit(msg form.SubmitMsg) tea.Cmd {
+	url := msg.Values["url"]
+	timeout := m.requestTimeout()
+
+	switch msg.ID {
+	case formResetStep1ID:
+		username := msg.Values["username"]
+		return func() tea.Msg {
+			client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			err := client.RequestPasswordReset(ctx, username)
+			return resetStep1DoneMsg{url: url, err: err}
+		}
+
+	case formResetStep2ID:
+		token := msg.Values["token"]
+		newPW := msg.Values["new_password"]
+		return func() tea.Msg {
+			client := lldap.NewClient(url, lldap.WithTimeout(timeout))
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			info, err := client.ValidateResetToken(ctx, token)
+			if err != nil {
+				return resetDoneMsg{err: err}
+			}
+			err = client.SetPasswordWithToken(ctx, info.Token, info.UserID, newPW)
+			return resetDoneMsg{userID: info.UserID, err: err}
+		}
+	}
+	return nil
+}
