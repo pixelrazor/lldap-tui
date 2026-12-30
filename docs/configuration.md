@@ -16,13 +16,13 @@
 
 By default, `token_storage` is `"keyring"` (OS credential store with a 2-second timeout so headless environments never hang).
 
-If you run `lldap-tui` on a Linux server without a desktop keyring (D-Bus / Secret Service), run once with:
+On first launch without an OS keyring, `lldap-tui` asks once whether to save sessions to a private `0600` file (`~/.cache/lldap-tui/session.json`, never storing passwords). Your choice (`"file"` or `"none"`) and `"keyring_prompted": true` are saved in `config.json` so you won't be asked again.
+
+For scripted/manual setup, you can also run with:
 
 ```bash
 LLDAP_TUI_TOKEN_STORAGE=file lldap-tui
 ```
-
-This creates `config.json` with `"token_storage": "file"` and stores the revocable refresh token in a private `0600` file (`~/.cache/lldap-tui/session.json`). After that, plain `lldap-tui` logs you straight back in.
 
 > To keep sessions strictly in memory for the current run only, use `"token_storage": "none"`.
 

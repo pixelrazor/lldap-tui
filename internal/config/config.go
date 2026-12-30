@@ -61,16 +61,17 @@ type Profile struct {
 // Config holds user-configurable settings for lldap-tui.
 // Passwords are never persisted in the config file.
 type Config struct {
-	URL            string             `json:"url"`
-	Username       string             `json:"username"`
-	ActiveProfile  string             `json:"active_profile,omitempty"`
-	Profiles       map[string]Profile `json:"profiles,omitempty"`
-	AuthMethod     string             `json:"auth_method,omitempty"`
-	Theme          string             `json:"theme"`
-	ThemesDir      string             `json:"themes_dir"`
-	TimeoutSeconds int                `json:"timeout_seconds"`
-	TokenStorage   string             `json:"token_storage"`
-	Mouse          *bool              `json:"mouse,omitempty"`
+	URL             string             `json:"url"`
+	Username        string             `json:"username"`
+	ActiveProfile   string             `json:"active_profile,omitempty"`
+	Profiles        map[string]Profile `json:"profiles,omitempty"`
+	AuthMethod      string             `json:"auth_method,omitempty"`
+	Theme           string             `json:"theme"`
+	ThemesDir       string             `json:"themes_dir"`
+	TimeoutSeconds  int                `json:"timeout_seconds"`
+	TokenStorage    string             `json:"token_storage"`
+	KeyringPrompted bool               `json:"keyring_prompted,omitempty"`
+	Mouse           *bool              `json:"mouse,omitempty"`
 
 	authMethodOverridden bool
 }
@@ -216,6 +217,7 @@ func Load(path string) (Config, error) {
 	if parsed.TokenStorage != "" {
 		cfg.TokenStorage = parsed.TokenStorage
 	}
+	cfg.KeyringPrompted = parsed.KeyringPrompted
 	if parsed.Mouse != nil {
 		v := *parsed.Mouse
 		cfg.Mouse = &v
@@ -321,5 +323,22 @@ func SaveActiveProfile(path string, fallback Config, name string) error {
 	if err := toSave.SelectProfile(name); err != nil {
 		return err
 	}
+	return Save(path, toSave)
+}
+
+// SaveTokenStorage persists tokenStorage and keyringPrompted to path via [Save],
+// preserving existing on-disk preferences so transient CLI flags are not saved.
+func SaveTokenStorage(path string, fallback Config, tokenStorage string, keyringPrompted bool) error {
+	if path == "" {
+		return errors.New("config path must not be empty")
+	}
+	toSave := fallback
+	if _, err := os.Stat(path); err == nil {
+		if onDisk, loadErr := Load(path); loadErr == nil {
+			toSave = onDisk
+		}
+	}
+	toSave.TokenStorage = tokenStorage
+	toSave.KeyringPrompted = keyringPrompted
 	return Save(path, toSave)
 }

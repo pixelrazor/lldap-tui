@@ -44,6 +44,12 @@ type Store interface {
 	Policy() Policy
 }
 
+// Prober is optionally implemented by a [Store] to verify backend availability
+// without modifying stored tokens.
+type Prober interface {
+	Probe(ctx context.Context) error
+}
+
 // ParsePolicy parses a string into a [Policy]. An empty string defaults to [PolicyKeyring].
 func ParsePolicy(s string) (Policy, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
