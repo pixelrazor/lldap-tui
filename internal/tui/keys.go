@@ -17,6 +17,7 @@ type KeyMap struct {
 	Create         key.Binding
 	NewObjectClass key.Binding
 	Edit           key.Binding
+	Attributes     key.Binding
 	Delete         key.Binding
 	Members        key.Binding
 	SetPassword    key.Binding
@@ -74,6 +75,10 @@ func DefaultKeyMap() KeyMap {
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
 			key.WithHelp("e", "edit"),
+		),
+		Attributes: key.NewBinding(
+			key.WithKeys("a"),
+			key.WithHelp("a", "attrs"),
 		),
 		Delete: key.NewBinding(
 			key.WithKeys("d"),
@@ -143,9 +148,9 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 		if selfService {
 			return contextualKeyMap{
 				KeyMap: k,
-				short:  []key.Binding{k.Edit, k.SetPassword, k.Refresh, k.ThemePicker, k.Logout, k.Help, k.Quit},
+				short:  []key.Binding{k.Edit, k.Attributes, k.SetPassword, k.Refresh, k.ThemePicker, k.Logout, k.Help, k.Quit},
 				full: [][]key.Binding{
-					{k.Edit, k.SetPassword, k.Refresh},
+					{k.Edit, k.Attributes, k.SetPassword, k.Refresh},
 					{k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 				},
 			}
@@ -168,10 +173,10 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 	switch tab {
 	case TabUsers:
 		short = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword, k.Filter, k.Help, k.Quit}
-		actions = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword}
+		actions = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, userGroups, k.SetPassword}
 	case TabGroups:
-		short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
-		actions = []key.Binding{k.Create, k.Edit, k.Delete, k.Members}
+		short = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
+		actions = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, k.Members}
 	default:
 		short = []key.Binding{newAttr, k.NewObjectClass, k.Delete, k.Filter, k.Refresh, k.Help, k.Quit}
 		actions = []key.Binding{newAttr, k.NewObjectClass, k.Delete}
@@ -194,7 +199,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PrevTab, k.NextTab},
 		{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
-		{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword},
+		{k.Create, k.Edit, k.Attributes, k.Delete, k.Members, k.SetPassword},
 		{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 	}
 }

@@ -24,7 +24,10 @@ func demoData() ([]lldap.User, []lldap.Group, *lldap.Schema) {
 			LastName:     "Chen",
 			CreationDate: "2026-03-22T14:30:00Z",
 			UUID:         "00000000-0000-0000-0000-000000000002",
-			Groups:       []lldap.Group{admins, devs},
+			Attributes: []lldap.AttributeValue{
+				{Name: "department", Value: []string{"Engineering"}},
+			},
+			Groups: []lldap.Group{admins, devs},
 		},
 		{
 			ID:           "bob",

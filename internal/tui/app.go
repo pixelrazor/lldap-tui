@@ -748,6 +748,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, m.handleGroupFormSubmit(msg))
 		case msg.ID == formSchemaAttrCreateID || msg.ID == formSchemaClassCreateID:
 			return m, tea.Batch(toastCmd, m.handleSchemaFormSubmit(msg))
+		case strings.HasPrefix(msg.ID, formUserAttrsPrefix) || strings.HasPrefix(msg.ID, formGroupAttrsPrefix):
+			return m, tea.Batch(toastCmd, m.handleAttributesFormSubmit(msg))
 		case strings.HasPrefix(msg.ID, formPasswordPrefix):
 			return m, tea.Batch(toastCmd, m.handlePasswordFormSubmit(msg))
 		case msg.ID == formResetStep1ID || msg.ID == formResetStep2ID:
@@ -1082,6 +1084,20 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if item, ok := m.groupsView.Selected(); ok {
 				if gid, err := strconv.Atoi(item.ID); err == nil {
 					return m, m.openEditGroupForm(gid)
+				}
+			}
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.Attributes):
+		switch m.activeTab {
+		case TabUsers:
+			if item, ok := m.usersView.Selected(); ok {
+				return m, m.openUserAttributesForm(item.ID)
+			}
+		case TabGroups:
+			if item, ok := m.groupsView.Selected(); ok {
+				if gid, err := strconv.Atoi(item.ID); err == nil {
+					return m, m.openGroupAttributesForm(gid)
 				}
 			}
 		}
