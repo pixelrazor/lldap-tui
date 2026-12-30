@@ -140,7 +140,7 @@ func (m *App) openGroupMembersModal() tea.Cmd {
 func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 	if msg.ID == formGroupCreateID {
 		name := msg.Values["display_name"]
-		return m.runMutation("Created group "+name, true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation("Created group "+name, func(ctx context.Context, b DirectoryBackend) error {
 			return b.CreateGroup(ctx, name)
 		})
 	}
@@ -161,7 +161,7 @@ func (m *App) handleGroupFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		return m.toast.Show("Group name cannot use the reserved lldap_ prefix", toast.KindWarn, defaultToastWindow)
 	}
 	input := lldap.UpdateGroupInput{ID: groupID, DisplayName: &name}
-	return m.runMutation("Renamed group to "+name, true, func(ctx context.Context, b DirectoryBackend) error {
+	return m.runMutation("Renamed group to "+name, func(ctx context.Context, b DirectoryBackend) error {
 		return b.UpdateGroup(ctx, input)
 	})
 }
@@ -170,7 +170,7 @@ func (m *App) handleGroupDeleteConfirm(groupID int) tea.Cmd {
 	if g, ok := m.findGroup(groupID); ok && lldap.IsProtectedGroup(g.DisplayName) {
 		return m.toast.Show("Built-in group "+g.DisplayName+" cannot be deleted", toast.KindWarn, defaultToastWindow)
 	}
-	return m.runMutation(fmt.Sprintf("Deleted group %d", groupID), true, func(ctx context.Context, b DirectoryBackend) error {
+	return m.runMutation(fmt.Sprintf("Deleted group %d", groupID), func(ctx context.Context, b DirectoryBackend) error {
 		return b.DeleteGroup(ctx, groupID)
 	})
 }

@@ -54,8 +54,10 @@ func NewLiveBackend(client *lldap.Client) *LiveBackend {
 	return &LiveBackend{client: client}
 }
 
+// IsDemo reports false for [LiveBackend].
 func (b *LiveBackend) IsDemo() bool { return false }
 
+// Fetch implements [DirectoryBackend].
 func (b *LiveBackend) Fetch(ctx context.Context, selfService bool, selfID string) (DirectorySnapshot, error) {
 	if b == nil || b.client == nil {
 		return DirectorySnapshot{}, errors.New("not signed in")
@@ -95,48 +97,59 @@ func (b *LiveBackend) Fetch(ctx context.Context, selfService bool, selfID string
 	return DirectorySnapshot{Users: u, Groups: g, Schema: s}, nil
 }
 
+// CreateUser implements [DirectoryBackend].
 func (b *LiveBackend) CreateUser(ctx context.Context, input lldap.CreateUserInput) error {
 	_, err := b.client.CreateUser(ctx, input)
 	return err
 }
 
+// UpdateUser implements [DirectoryBackend].
 func (b *LiveBackend) UpdateUser(ctx context.Context, input lldap.UpdateUserInput) error {
 	return b.client.UpdateUser(ctx, input)
 }
 
+// DeleteUser implements [DirectoryBackend].
 func (b *LiveBackend) DeleteUser(ctx context.Context, userID string) error {
 	return b.client.DeleteUser(ctx, userID)
 }
 
+// CreateGroup implements [DirectoryBackend].
 func (b *LiveBackend) CreateGroup(ctx context.Context, displayName string) error {
 	_, err := b.client.CreateGroup(ctx, displayName)
 	return err
 }
 
+// UpdateGroup implements [DirectoryBackend].
 func (b *LiveBackend) UpdateGroup(ctx context.Context, input lldap.UpdateGroupInput) error {
 	return b.client.UpdateGroup(ctx, input)
 }
 
+// DeleteGroup implements [DirectoryBackend].
 func (b *LiveBackend) DeleteGroup(ctx context.Context, groupID int) error {
 	return b.client.DeleteGroup(ctx, groupID)
 }
 
+// AddUserToGroup implements [DirectoryBackend].
 func (b *LiveBackend) AddUserToGroup(ctx context.Context, userID string, groupID int) error {
 	return b.client.AddUserToGroup(ctx, userID, groupID)
 }
 
+// RemoveUserFromGroup implements [DirectoryBackend].
 func (b *LiveBackend) RemoveUserFromGroup(ctx context.Context, userID string, groupID int) error {
 	return b.client.RemoveUserFromGroup(ctx, userID, groupID)
 }
 
+// SetPassword implements [DirectoryBackend].
 func (b *LiveBackend) SetPassword(ctx context.Context, userID, newPassword string) error {
 	return b.client.SetPassword(ctx, userID, newPassword)
 }
 
+// ChangeOwnPassword implements [DirectoryBackend].
 func (b *LiveBackend) ChangeOwnPassword(ctx context.Context, userID, oldPassword, newPassword string) error {
 	return b.client.ChangeOwnPassword(ctx, userID, oldPassword, newPassword)
 }
 
+// AddAttribute implements [DirectoryBackend].
 func (b *LiveBackend) AddAttribute(ctx context.Context, scope string, input lldap.AddAttributeInput) error {
 	if scope == "group" {
 		return b.client.AddGroupAttribute(ctx, input)
@@ -144,6 +157,7 @@ func (b *LiveBackend) AddAttribute(ctx context.Context, scope string, input llda
 	return b.client.AddUserAttribute(ctx, input)
 }
 
+// DeleteAttribute implements [DirectoryBackend].
 func (b *LiveBackend) DeleteAttribute(ctx context.Context, scope, name string) error {
 	if scope == "group" {
 		return b.client.DeleteGroupAttribute(ctx, name)
@@ -151,6 +165,7 @@ func (b *LiveBackend) DeleteAttribute(ctx context.Context, scope, name string) e
 	return b.client.DeleteUserAttribute(ctx, name)
 }
 
+// AddObjectClass implements [DirectoryBackend].
 func (b *LiveBackend) AddObjectClass(ctx context.Context, scope, name string) error {
 	if scope == "group" {
 		return b.client.AddGroupObjectClass(ctx, name)
@@ -158,6 +173,7 @@ func (b *LiveBackend) AddObjectClass(ctx context.Context, scope, name string) er
 	return b.client.AddUserObjectClass(ctx, name)
 }
 
+// DeleteObjectClass implements [DirectoryBackend].
 func (b *LiveBackend) DeleteObjectClass(ctx context.Context, scope, name string) error {
 	if scope == "group" {
 		return b.client.DeleteGroupObjectClass(ctx, name)
@@ -179,6 +195,7 @@ func NewDemoBackend() *DemoBackend {
 	return &DemoBackend{users: u, groups: g, schema: s}
 }
 
+// IsDemo reports true for [DemoBackend].
 func (b *DemoBackend) IsDemo() bool { return true }
 
 func cloneAttrs(in []lldap.AttributeValue) []lldap.AttributeValue {
@@ -228,17 +245,19 @@ func cloneSnapshot(users []lldap.User, groups []lldap.Group, schema *lldap.Schem
 	return DirectorySnapshot{Users: outUsers, Groups: outGroups, Schema: outSchema}
 }
 
+// Fetch implements [DirectoryBackend].
 func (b *DemoBackend) Fetch(_ context.Context, _ bool, _ string) (DirectorySnapshot, error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return cloneSnapshot(b.users, b.groups, b.schema), nil
 }
 
+// CreateUser implements [DirectoryBackend].
 func (b *DemoBackend) CreateUser(_ context.Context, input lldap.CreateUserInput) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if slices.ContainsFunc(b.users, func(u lldap.User) bool { return u.ID == input.ID }) {
-		return fmt.Errorf("User already exists: %s", input.ID)
+		return fmt.Errorf("user already exists: %s", input.ID)
 	}
 	b.users = append(b.users, lldap.User{
 		ID:           input.ID,
@@ -252,12 +271,13 @@ func (b *DemoBackend) CreateUser(_ context.Context, input lldap.CreateUserInput)
 	return nil
 }
 
+// UpdateUser implements [DirectoryBackend].
 func (b *DemoBackend) UpdateUser(_ context.Context, input lldap.UpdateUserInput) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	idx := slices.IndexFunc(b.users, func(u lldap.User) bool { return u.ID == input.ID })
 	if idx < 0 {
-		return fmt.Errorf("User not found: %s", input.ID)
+		return fmt.Errorf("user not found: %s", input.ID)
 	}
 	u := &b.users[idx]
 	if input.Email != nil {
@@ -283,6 +303,7 @@ func (b *DemoBackend) UpdateUser(_ context.Context, input lldap.UpdateUserInput)
 	return nil
 }
 
+// DeleteUser implements [DirectoryBackend].
 func (b *DemoBackend) DeleteUser(_ context.Context, userID string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -293,6 +314,7 @@ func (b *DemoBackend) DeleteUser(_ context.Context, userID string) error {
 	return nil
 }
 
+// CreateGroup implements [DirectoryBackend].
 func (b *DemoBackend) CreateGroup(_ context.Context, displayName string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -310,12 +332,13 @@ func (b *DemoBackend) CreateGroup(_ context.Context, displayName string) error {
 	return nil
 }
 
+// UpdateGroup implements [DirectoryBackend].
 func (b *DemoBackend) UpdateGroup(_ context.Context, input lldap.UpdateGroupInput) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	idx := slices.IndexFunc(b.groups, func(g lldap.Group) bool { return g.ID == input.ID })
 	if idx < 0 {
-		return fmt.Errorf("Group not found: %d", input.ID)
+		return fmt.Errorf("group not found: %d", input.ID)
 	}
 	if input.DisplayName != nil {
 		name := *input.DisplayName
@@ -334,6 +357,7 @@ func (b *DemoBackend) UpdateGroup(_ context.Context, input lldap.UpdateGroupInpu
 	return nil
 }
 
+// DeleteGroup implements [DirectoryBackend].
 func (b *DemoBackend) DeleteGroup(_ context.Context, groupID int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -344,6 +368,7 @@ func (b *DemoBackend) DeleteGroup(_ context.Context, groupID int) error {
 	return nil
 }
 
+// AddUserToGroup implements [DirectoryBackend].
 func (b *DemoBackend) AddUserToGroup(_ context.Context, userID string, groupID int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -368,6 +393,7 @@ func (b *DemoBackend) AddUserToGroup(_ context.Context, userID string, groupID i
 	return nil
 }
 
+// RemoveUserFromGroup implements [DirectoryBackend].
 func (b *DemoBackend) RemoveUserFromGroup(_ context.Context, userID string, groupID int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -380,8 +406,10 @@ func (b *DemoBackend) RemoveUserFromGroup(_ context.Context, userID string, grou
 	return nil
 }
 
+// SetPassword implements [DirectoryBackend].
 func (b *DemoBackend) SetPassword(context.Context, string, string) error { return nil }
 
+// ChangeOwnPassword implements [DirectoryBackend].
 func (b *DemoBackend) ChangeOwnPassword(context.Context, string, string, string) error { return nil }
 
 func (b *DemoBackend) schemaListLocked(scope string) *lldap.AttributeList {
@@ -394,12 +422,13 @@ func (b *DemoBackend) schemaListLocked(scope string) *lldap.AttributeList {
 	return &b.schema.UserSchema
 }
 
+// AddAttribute implements [DirectoryBackend].
 func (b *DemoBackend) AddAttribute(_ context.Context, scope string, input lldap.AddAttributeInput) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	list := b.schemaListLocked(scope)
 	if slices.ContainsFunc(list.Attributes, func(a lldap.AttributeSchema) bool { return a.Name == input.Name }) {
-		return fmt.Errorf("Attribute %s.%s already exists", scope, input.Name)
+		return fmt.Errorf("attribute %s.%s already exists", scope, input.Name)
 	}
 	list.Attributes = append(list.Attributes, lldap.AttributeSchema{
 		Name:          input.Name,
@@ -411,6 +440,7 @@ func (b *DemoBackend) AddAttribute(_ context.Context, scope string, input lldap.
 	return nil
 }
 
+// DeleteAttribute implements [DirectoryBackend].
 func (b *DemoBackend) DeleteAttribute(_ context.Context, scope, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -419,13 +449,14 @@ func (b *DemoBackend) DeleteAttribute(_ context.Context, scope, name string) err
 	return nil
 }
 
+// AddObjectClass implements [DirectoryBackend].
 func (b *DemoBackend) AddObjectClass(_ context.Context, scope, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	list := b.schemaListLocked(scope)
 	if slices.Contains(list.ExtraLdapObjectClasses, name) ||
 		slices.ContainsFunc(list.LdapObjectClasses, func(oc lldap.ObjectClassInfo) bool { return oc.ObjectClass == name }) {
-		return fmt.Errorf("Object class %q already exists on %s schema", name, scope)
+		return fmt.Errorf("object class %q already exists on %s schema", name, scope)
 	}
 	list.ExtraLdapObjectClasses = append(list.ExtraLdapObjectClasses, name)
 	list.LdapObjectClasses = append(list.LdapObjectClasses, lldap.ObjectClassInfo{
@@ -435,6 +466,7 @@ func (b *DemoBackend) AddObjectClass(_ context.Context, scope, name string) erro
 	return nil
 }
 
+// DeleteObjectClass implements [DirectoryBackend].
 func (b *DemoBackend) DeleteObjectClass(_ context.Context, scope, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

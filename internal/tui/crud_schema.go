@@ -176,12 +176,12 @@ func (m *App) handleSchemaFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			IsVisible:     msg.Values["is_visible"] == "true",
 			IsEditable:    isEditable,
 		}
-		return m.runMutation(fmt.Sprintf("Added %s attribute %s", scope, input.Name), true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation(fmt.Sprintf("Added %s attribute %s", scope, input.Name), func(ctx context.Context, b DirectoryBackend) error {
 			return b.AddAttribute(ctx, scope, input)
 		})
 
 	case formSchemaClassCreateID:
-		return m.runMutation(fmt.Sprintf("Added %s object class %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation(fmt.Sprintf("Added %s object class %s", scope, name), func(ctx context.Context, b DirectoryBackend) error {
 			return b.AddObjectClass(ctx, scope, name)
 		})
 	}
@@ -207,11 +207,11 @@ func (m *App) handleSchemaDeleteConfirm(confirmID string) tea.Cmd {
 	scope, name := parts[0], parts[1]
 
 	if kind == "attr" {
-		return m.runMutation(fmt.Sprintf("Deleted %s attribute %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation(fmt.Sprintf("Deleted %s attribute %s", scope, name), func(ctx context.Context, b DirectoryBackend) error {
 			return b.DeleteAttribute(ctx, scope, name)
 		})
 	}
-	return m.runMutation(fmt.Sprintf("Removed %s object class %s", scope, name), true, func(ctx context.Context, b DirectoryBackend) error {
+	return m.runMutation(fmt.Sprintf("Removed %s object class %s", scope, name), func(ctx context.Context, b DirectoryBackend) error {
 		return b.DeleteObjectClass(ctx, scope, name)
 	})
 }

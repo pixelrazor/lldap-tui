@@ -89,7 +89,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			FirstName:   msg.Values["first_name"],
 			LastName:    msg.Values["last_name"],
 		}
-		return m.runMutation("Created user "+input.ID, true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation("Created user "+input.ID, func(ctx context.Context, b DirectoryBackend) error {
 			return b.CreateUser(ctx, input)
 		})
 
@@ -116,7 +116,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		if input.Email == nil && input.DisplayName == nil && input.FirstName == nil && input.LastName == nil {
 			return m.toast.Show("No changes to save", toast.KindInfo, defaultToastWindow)
 		}
-		return m.runMutation("Updated user "+id, true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation("Updated user "+id, func(ctx context.Context, b DirectoryBackend) error {
 			return b.UpdateUser(ctx, input)
 		})
 	}
@@ -124,7 +124,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 }
 
 func (m *App) handleUserDeleteConfirm(userID string) tea.Cmd {
-	return m.runMutation("Deleted user "+userID, true, func(ctx context.Context, b DirectoryBackend) error {
+	return m.runMutation("Deleted user "+userID, func(ctx context.Context, b DirectoryBackend) error {
 		return b.DeleteUser(ctx, userID)
 	})
 }

@@ -361,7 +361,7 @@ func (m *App) handleAttributesFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			RemoveAttributes: remove,
 			InsertAttributes: insert,
 		}
-		return m.runMutation("Updated attributes for "+userID, true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation("Updated attributes for "+userID, func(ctx context.Context, b DirectoryBackend) error {
 			return b.UpdateUser(ctx, input)
 		})
 
@@ -387,7 +387,7 @@ func (m *App) handleAttributesFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			RemoveAttributes: remove,
 			InsertAttributes: insert,
 		}
-		return m.runMutation("Updated attributes for "+g.DisplayName, true, func(ctx context.Context, b DirectoryBackend) error {
+		return m.runMutation("Updated attributes for "+g.DisplayName, func(ctx context.Context, b DirectoryBackend) error {
 			return b.UpdateGroup(ctx, input)
 		})
 	}

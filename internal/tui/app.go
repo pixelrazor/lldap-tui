@@ -382,8 +382,8 @@ func (m *App) activeView() *directory.Model {
 	}
 }
 
-func (m App) runMutation(summary string, refresh bool, fn func(context.Context, DirectoryBackend) error) tea.Cmd {
-	return m.runMutationWithTimeout(m.requestTimeout(), summary, refresh, fn)
+func (m App) runMutation(summary string, fn func(context.Context, DirectoryBackend) error) tea.Cmd {
+	return m.runMutationWithTimeout(m.requestTimeout(), summary, true, fn)
 }
 
 func (m App) runMutationWithTimeout(timeout time.Duration, summary string, refresh bool, fn func(context.Context, DirectoryBackend) error) tea.Cmd {
