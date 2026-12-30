@@ -36,16 +36,17 @@ LLDAP issues a **1-day JWT** (`token`) and a **30-day refresh token** (`refreshT
 ```mermaid
 flowchart TD
     Start["Start lldap-tui"] --> HasURL{"Server URL set?"}
-    HasURL -- No --> LoginView["In-TUI Login View\n(URL + Username + Masked Password\nOPAQUE toggle, Reset, or Demo Mode)"]
+    HasURL -- No --> LoginView["In-TUI Login View\n(URL + Username + Masked Password\nRemember, Reset, or Demo Mode)"]
     HasURL -- Yes --> Cached{"Saved refresh token?"}
     Cached -- Yes --> Refresh["GET /auth/refresh"]
     Refresh -- "200 OK" --> Connected["Main TUI (Connected)"]
     Refresh -- "401 / Expired" --> EnvPw{"LLDAP_TUI_PASSWORD set?"}
     Cached -- No --> EnvPw
-    EnvPw -- Yes --> SimpleLogin["POST /auth/simple/login"]
+    EnvPw -- Yes --> AuthMethod{"auth_method"}
     EnvPw -- No --> LoginView
-    LoginView -- "Simple (default)" --> SimpleLogin
-    LoginView -- "OPAQUE toggle" --> OpaqueLogin["POST /auth/opaque/login/{start,finish}"]
+    LoginView --> AuthMethod
+    AuthMethod -- "opaque (default)" --> OpaqueLogin["POST /auth/opaque/login/{start,finish}"]
+    AuthMethod -- "simple (opt-in)" --> SimpleLogin["POST /auth/simple/login"]
     SimpleLogin -- Success --> Store{"token_storage policy"}
     OpaqueLogin -- Success --> Store
     Store -- keyring --> Keyring["OS Keyring (2s timeout)"]
@@ -71,7 +72,7 @@ Best practices followed by modern Go CLIs (`gh`, `gcx`, XDG Base Directory spec)
 
 Inspecting LLDAP's source reveals two distinct uses of OPAQUE (`opaque-ke = "0.7"`, a 2021 pre-RFC draft using Ristretto255 + TripleDH + SHA-512 + Argon2id with fixed salt `lldap_opaque_salt`):
 
-- **Login (`/auth/opaque/login/{start,finish}`):** Optional zero-knowledge toggle on the login screen alongside `/auth/simple/login`.
+- **Login (`/auth/opaque/login/{start,finish}`):** Default authentication method for both interactive login and `LLDAP_TUI_PASSWORD` startup login (matching LLDAP's Web UI). Advanced users can explicitly opt into `/auth/simple/login` via `"auth_method": "simple"` (global or per profile), `LLDAP_TUI_AUTH_METHOD=simple`, or `--auth-method simple`; no silent downgrade fallback is performed.
 - **Setting/Changing Passwords (`/auth/opaque/register/{start,finish}`):** LLDAP has **no** GraphQL mutation and **no** `/auth/simple/...` endpoint for passwords. The only alternatives are OPAQUE registration over HTTP(S) or LDAP Password Modify (`RFC 3062`) over port `3890`/LDAPS.
 
 The self-contained `internal/lldap/opaque` package uses `github.com/gtank/ristretto255`, `golang.org/x/crypto/argon2`, and stdlib `crypto/hkdf`, keeping the core GraphQL client free of heavy dependencies and verified against a real `lldap/lldap:stable` Docker container.

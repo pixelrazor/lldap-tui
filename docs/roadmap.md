@@ -40,7 +40,7 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 - [x] Pure-Go `opaque-ke 0.7` client (`internal/lldap/opaque`) verified against a real LLDAP container
   - [x] **Set User Password** (admin / `lldap_password_manager`) via `/auth/opaque/register/{start,finish}`
   - [x] **Change Own Password** (self-service with old password verification)
-  - [x] Optional client-side **OPAQUE Login** (`/auth/opaque/login/{start,finish}`)
+  - [x] Default client-side **OPAQUE Login** (`/auth/opaque/login/{start,finish}`) with explicit `simple` fallback via config/env/`--auth-method`
 - [x] **Email Password Reset** (`/auth/reset/step1/{user}`, `/auth/reset/step2/{token}`), gated on `/settings`
 - [x] **Non-admin self-service mode** (edit own profile, view own groups, change own password)
 

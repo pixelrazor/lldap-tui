@@ -165,6 +165,7 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.URL = srv.URL
 		cfg.Username = "admin"
+		cfg.AuthMethod = config.AuthMethodSimple
 		return NewApp(Options{
 			Config:       cfg,
 			Registry:     theme.NewRegistry(),
@@ -267,6 +268,7 @@ func TestLoginPersistsConnectionAndAutoLoginsOnRestart(t *testing.T) {
 	// First run: start with no URL or username configured.
 	cfg := config.DefaultConfig()
 	cfg.TokenStorage = "file"
+	cfg.AuthMethod = config.AuthMethodSimple
 	app := NewApp(Options{
 		Config:       cfg,
 		ConfigPath:   cfgPath,

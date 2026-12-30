@@ -132,6 +132,7 @@ func (m *App) switchProfile(name string) tea.Cmd {
 
 	m.currentURL = m.opts.Config.URL
 	m.currentUser = m.opts.Config.Username
+	m.loginView.SetAuthMethod(m.opts.Config.EffectiveAuthMethod())
 	focusCmd := m.loginView.SetConnection(m.currentURL, m.currentUser)
 
 	if m.currentURL != "" && m.currentUser != "" && m.opts.SessionStore.Policy() != session.PolicyNone {

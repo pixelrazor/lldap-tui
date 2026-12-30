@@ -272,3 +272,110 @@ func TestProfilesLoadSelectAndSave(t *testing.T) {
 		t.Fatalf("expected active profile synced, got %+v", p)
 	}
 }
+
+func TestParseAuthMethod(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "", want: AuthMethodOpaque},
+		{in: "opaque", want: AuthMethodOpaque},
+		{in: "OPAQUE", want: AuthMethodOpaque},
+		{in: "simple", want: AuthMethodSimple},
+		{in: " simple ", want: AuthMethodSimple},
+		{in: "basic", wantErr: true},
+	}
+	for _, tc := range cases {
+		got, err := ParseAuthMethod(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ParseAuthMethod(%q): expected error, got %q", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ParseAuthMethod(%q): unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseAuthMethod(%q): got %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAuthMethodPrecedenceAndProfileSwitching(t *testing.T) {
+	// Default config resolves to opaque.
+	def := DefaultConfig()
+	if got := def.EffectiveAuthMethod(); got != AuthMethodOpaque {
+		t.Fatalf("expected default effective auth method %q, got %q", AuthMethodOpaque, got)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{
+  "active_profile": "legacy",
+  "auth_method": "opaque",
+  "profiles": {
+    "legacy": {"url": "http://127.0.0.1:17170", "username": "admin", "auth_method": "simple"},
+    "modern": {"url": "https://ldap.example.com", "username": "alice"}
+  }
+}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got := cfg.EffectiveAuthMethod(); got != AuthMethodSimple {
+		t.Fatalf("expected active legacy profile override %q, got %q", AuthMethodSimple, got)
+	}
+
+	// Switching to a profile without auth_method reverts to top-level auth_method.
+	if err := cfg.SelectProfile("modern"); err != nil {
+		t.Fatalf("SelectProfile(modern) failed: %v", err)
+	}
+	if got := cfg.EffectiveAuthMethod(); got != AuthMethodOpaque {
+		t.Fatalf("expected modern profile to fall back to %q, got %q", AuthMethodOpaque, got)
+	}
+
+	// Switching back to legacy restores simple.
+	if err := cfg.SelectProfile("legacy"); err != nil {
+		t.Fatalf("SelectProfile(legacy) failed: %v", err)
+	}
+	if got := cfg.EffectiveAuthMethod(); got != AuthMethodSimple {
+		t.Fatalf("expected legacy profile %q, got %q", AuthMethodSimple, got)
+	}
+
+	// SaveConnection preserves Profile.AuthMethod.
+	if err := SaveConnection(path, cfg, "http://127.0.0.1:17171", "root"); err != nil {
+		t.Fatalf("SaveConnection failed: %v", err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load after SaveConnection failed: %v", err)
+	}
+	if got := reloaded.Profiles["legacy"]; got.URL != "http://127.0.0.1:17171" || got.Username != "root" || got.AuthMethod != AuthMethodSimple {
+		t.Fatalf("expected SaveConnection to preserve Profile.AuthMethod, got %+v", got)
+	}
+
+	// Top-level auth_method applies when profile omits it.
+	reloaded.AuthMethod = AuthMethodSimple
+	if err := reloaded.SelectProfile("modern"); err != nil {
+		t.Fatalf("SelectProfile(modern) failed: %v", err)
+	}
+	if got := reloaded.EffectiveAuthMethod(); got != AuthMethodSimple {
+		t.Fatalf("expected top-level auth_method %q, got %q", AuthMethodSimple, got)
+	}
+
+	// Runtime override (env / CLI) takes precedence over per-profile auth_method.
+	t.Setenv("LLDAP_TUI_AUTH_METHOD", "opaque")
+	if err := reloaded.SelectProfile("legacy"); err != nil {
+		t.Fatalf("SelectProfile(legacy) failed: %v", err)
+	}
+	ApplyEnv(&reloaded)
+	if got := reloaded.EffectiveAuthMethod(); got != AuthMethodOpaque {
+		t.Fatalf("expected env override %q to beat profile override, got %q", AuthMethodOpaque, got)
+	}
+}

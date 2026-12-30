@@ -4,7 +4,9 @@ package login
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 
+	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
@@ -24,7 +27,6 @@ const (
 	fieldUser
 	fieldPassword
 	fieldRemember
-	fieldOpaque
 	fieldSubmit
 	fieldDemo
 	fieldReset
@@ -32,7 +34,7 @@ const (
 	fieldCount
 )
 
-// SuccessMsg is emitted after [lldap.Client.Login] or [lldap.Client.LoginOPAQUE] succeeds.
+// SuccessMsg is emitted after [lldap.Client.LoginOPAQUE] or [lldap.Client.Login] succeeds.
 type SuccessMsg struct {
 	URL      string
 	Username string
@@ -54,18 +56,20 @@ type ResetRequestedMsg struct {
 }
 
 type loginResultMsg struct {
-	url      string
-	username string
-	tokens   lldap.AuthTokens
-	remember bool
-	client   *lldap.Client
-	err      error
+	url        string
+	username   string
+	authMethod string
+	tokens     lldap.AuthTokens
+	remember   bool
+	client     *lldap.Client
+	err        error
 }
 
 // Options configures a new login [Model].
 type Options struct {
 	URL           string
 	Username      string
+	AuthMethod    string
 	Timeout       time.Duration
 	StoragePolicy session.Policy
 	StorageHint   string
@@ -79,15 +83,15 @@ type Model struct {
 	userInput textinput.Model
 	passInput textinput.Model
 
-	focused     int
-	hovered     string
-	remember    bool
-	opaqueLogin bool
-	busy        bool
-	resetBusy   bool
-	errMsg      string
-	noticeMsg   string
-	noticeWarn  bool
+	focused    int
+	hovered    string
+	remember   bool
+	authMethod string
+	busy       bool
+	resetBusy  bool
+	errMsg     string
+	noticeMsg  string
+	noticeWarn bool
 
 	timeout       time.Duration
 	storagePolicy session.Policy
@@ -103,6 +107,10 @@ func New(opts Options) Model {
 	}
 	if opts.StoragePolicy == "" {
 		opts.StoragePolicy = session.PolicyKeyring
+	}
+	authMethod := config.AuthMethodOpaque
+	if parsed, err := config.ParseAuthMethod(opts.AuthMethod); err == nil {
+		authMethod = parsed
 	}
 
 	urlIn := textinput.New()
@@ -132,6 +140,7 @@ func New(opts Options) Model {
 		userInput:     userIn,
 		passInput:     passIn,
 		remember:      opts.StoragePolicy != session.PolicyNone,
+		authMethod:    authMethod,
 		timeout:       opts.Timeout,
 		storagePolicy: opts.StoragePolicy,
 		storageHint:   opts.StorageHint,
@@ -191,6 +200,16 @@ func (m *Model) SetStorageInfo(policy session.Policy, hint string) {
 	if policy == session.PolicyNone {
 		m.remember = false
 	}
+}
+
+// SetAuthMethod updates the authentication method used on submit, falling back
+// to [config.AuthMethodOpaque] if method is empty or invalid.
+func (m *Model) SetAuthMethod(method string) {
+	authMethod := config.AuthMethodOpaque
+	if parsed, err := config.ParseAuthMethod(method); err == nil {
+		authMethod = parsed
+	}
+	m.authMethod = authMethod
 }
 
 // EditingText reports whether focus is currently inside a text input field.
@@ -261,9 +280,19 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		m.busy = false
 		if msg.err != nil {
 			if m.logger != nil {
-				m.logger.Warn("login failed", "url", msg.url, "user", msg.username, "err", msg.err)
+				m.logger.Warn("login failed", "url", msg.url, "user", msg.username, "auth_method", msg.authMethod, "err", msg.err)
 			}
-			m.errMsg = msg.err.Error()
+			errText := msg.err.Error()
+			if msg.authMethod != config.AuthMethodSimple {
+				var statusErr *lldap.HTTPStatusError
+				if errors.As(msg.err, &statusErr) {
+					switch statusErr.StatusCode {
+					case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+						errText += " (if this server does not support OPAQUE, retry with --auth-method simple)"
+					}
+				}
+			}
+			m.errMsg = errText
 			return m, nil
 		}
 		if m.logger != nil {
@@ -317,10 +346,6 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			_ = m.setFocus(fieldRemember)
 			m.remember = !m.remember
 			return m, nil
-		case "login.opaque":
-			_ = m.setFocus(fieldOpaque)
-			m.opaqueLogin = !m.opaqueLogin
-			return m, nil
 		case "login.submit":
 			_ = m.setFocus(fieldSubmit)
 			return m.submit()
@@ -371,12 +396,8 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			user := strings.TrimSpace(m.userInput.Value())
 			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
 		case " ", "space":
-			switch m.focused {
-			case fieldRemember:
+			if m.focused == fieldRemember {
 				m.remember = !m.remember
-				return m, nil
-			case fieldOpaque:
-				m.opaqueLogin = !m.opaqueLogin
 				return m, nil
 			}
 		case "enter":
@@ -394,9 +415,6 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 				return m, func() tea.Msg { return QuitMsg{} }
 			case fieldRemember:
 				m.remember = !m.remember
-				return m, nil
-			case fieldOpaque:
-				m.opaqueLogin = !m.opaqueLogin
 				return m, nil
 			case fieldURL:
 				return m, m.setFocus(fieldUser)
@@ -441,13 +459,16 @@ func (m Model) submit() (Model, tea.Cmd) {
 	m.busy = true
 	m.errMsg = ""
 	remember := m.remember && m.storagePolicy != session.PolicyNone
-	useOpaque := m.opaqueLogin
+	authMethod := m.authMethod
+	if authMethod == "" {
+		authMethod = config.AuthMethodOpaque
+	}
 	timeout := m.timeout
 	logger := m.logger
 
 	return m, func() tea.Msg {
 		if logger != nil {
-			logger.Debug("submitting login", "url", normalizedURL, "user", username, "opaque", useOpaque)
+			logger.Debug("submitting login", "url", normalizedURL, "user", username, "auth_method", authMethod)
 		}
 		client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -456,18 +477,19 @@ func (m Model) submit() (Model, tea.Cmd) {
 			tokens lldap.AuthTokens
 			err    error
 		)
-		if useOpaque {
-			tokens, err = client.LoginOPAQUE(ctx, username, password)
-		} else {
+		if authMethod == config.AuthMethodSimple {
 			tokens, err = client.Login(ctx, username, password)
+		} else {
+			tokens, err = client.LoginOPAQUE(ctx, username, password)
 		}
 		return loginResultMsg{
-			url:      normalizedURL,
-			username: username,
-			tokens:   tokens,
-			remember: remember,
-			client:   client,
-			err:      err,
+			url:        normalizedURL,
+			username:   username,
+			authMethod: authMethod,
+			tokens:     tokens,
+			remember:   remember,
+			client:     client,
+			err:        err,
 		}
 	}
 }
@@ -500,15 +522,6 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	rememberLine := m.styles.Checkbox.Render(fmt.Sprintf("%s Remember session (%s)", checkMark, m.storageLabel()))
 	if m.focused == fieldRemember || m.hovered == "login.remember" {
 		rememberLine = m.styles.ListHover.Render(fmt.Sprintf("%s Remember session (%s)", checkMark, m.storageLabel()))
-	}
-
-	opaqueMark := "[ ]"
-	if m.opaqueLogin {
-		opaqueMark = "[x]"
-	}
-	opaqueLine := m.styles.Checkbox.Render(fmt.Sprintf("%s Use OPAQUE login (zero-knowledge)", opaqueMark))
-	if m.focused == fieldOpaque || m.hovered == "login.opaque" {
-		opaqueLine = m.styles.ListHover.Render(fmt.Sprintf("%s Use OPAQUE login (zero-knowledge)", opaqueMark))
 	}
 
 	submitLabel := "Sign In"
@@ -597,10 +610,13 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	addField("login.pass", labelStyle(fieldPassword, "Password"), m.passInput.View())
 	addBlank()
 	addControl("login.remember", rememberLine)
-	addControl("login.opaque", opaqueLine)
 
 	if lldap.IsInsecureRemoteURL(m.urlInput.Value()) {
-		addControl("", m.styles.BadgeWarn.Render("WARN")+" "+m.styles.Muted.Render("Plain http:// sends credentials unencrypted."))
+		warnMsg := "Plain http:// sends session tokens and directory traffic unencrypted."
+		if m.authMethod == config.AuthMethodSimple {
+			warnMsg = "Plain http:// sends credentials unencrypted."
+		}
+		addControl("", m.styles.BadgeWarn.Render("WARN")+" "+m.styles.Muted.Render(warnMsg))
 	}
 	if m.storageHint != "" {
 		addControl("", m.styles.Muted.Render(m.storageHint))

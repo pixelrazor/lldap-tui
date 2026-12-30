@@ -1,11 +1,14 @@
 package login
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pixelrazor/lldap-tui/internal/config"
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/layout"
@@ -111,5 +114,109 @@ func TestLoginQuitControls(t *testing.T) {
 	raw = cmd()
 	if _, ok := raw.(QuitMsg); !ok {
 		t.Fatalf("expected QuitMsg on login.quit click, got %T", raw)
+	}
+}
+
+func TestLoginDefaultsToOPAQUEAndHintsOnUnsupportedEndpoint(t *testing.T) {
+	statusCode := http.StatusNotFound
+	var sawOpaqueStart bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/opaque/login/start" {
+			sawOpaqueStart = true
+			http.Error(w, "not found", statusCode)
+			return
+		}
+		t.Errorf("unexpected endpoint called: %s", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	reg := theme.NewRegistry()
+	styles := theme.BuildStyles(reg.Resolve("auto", true))
+	m := New(Options{
+		URL:           srv.URL,
+		Username:      "admin",
+		StoragePolicy: session.PolicyNone,
+		Styles:        styles,
+	})
+
+	zones := layout.NewRegistry()
+	rendered := m.View(100, 32, 0, zones)
+	if strings.Contains(rendered, "Use OPAQUE login") {
+		t.Fatal("expected login screen not to render OPAQUE toggle checkbox")
+	}
+	for y := range 32 {
+		for x := range 100 {
+			if id, ok := zones.Hit(x, y); ok && id == "login.opaque" {
+				t.Fatal("expected login.opaque hit-zone not to be registered")
+			}
+		}
+	}
+
+	// 404 on /auth/opaque/login/start appends --auth-method simple hint.
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
+	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
+	if cmd == nil {
+		t.Fatal("expected login command on enter")
+	}
+	m, _ = m.Update(cmd(), nil)
+	if !sawOpaqueStart {
+		t.Fatal("expected default login to call /auth/opaque/login/start")
+	}
+	if !strings.Contains(m.errMsg, "--auth-method simple") {
+		t.Fatalf("expected 404 error to include --auth-method simple hint, got %q", m.errMsg)
+	}
+
+	// 401 on /auth/opaque/login/start must NOT suggest --auth-method simple.
+	statusCode = http.StatusUnauthorized
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
+	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
+	if cmd == nil {
+		t.Fatal("expected login command on enter")
+	}
+	m, _ = m.Update(cmd(), nil)
+	if strings.Contains(m.errMsg, "--auth-method simple") {
+		t.Fatalf("expected 401 error not to include --auth-method simple hint, got %q", m.errMsg)
+	}
+}
+
+func TestLoginSimpleAuthMethodFallback(t *testing.T) {
+	var sawSimple bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/simple/login" {
+			sawSimple = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"tok","refreshToken":"ref"}`))
+			return
+		}
+		t.Errorf("unexpected endpoint called: %s", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	reg := theme.NewRegistry()
+	styles := theme.BuildStyles(reg.Resolve("auto", true))
+	m := New(Options{
+		URL:           srv.URL,
+		Username:      "admin",
+		AuthMethod:    config.AuthMethodSimple,
+		StoragePolicy: session.PolicyNone,
+		Styles:        styles,
+	})
+
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"}, nil)
+	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, nil)
+	if cmd == nil {
+		t.Fatal("expected login command on enter")
+	}
+	_, nextCmd := m.Update(cmd(), nil)
+	if !sawSimple {
+		t.Fatal("expected simple auth method to call /auth/simple/login")
+	}
+	if nextCmd == nil {
+		t.Fatal("expected SuccessMsg cmd on successful simple login")
+	}
+	if _, ok := nextCmd().(SuccessMsg); !ok {
+		t.Fatalf("expected SuccessMsg, got %T", nextCmd())
 	}
 }

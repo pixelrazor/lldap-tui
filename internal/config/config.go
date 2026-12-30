@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const (
@@ -22,16 +23,39 @@ const (
 	// DefaultTokenStorage selects the OS keyring for refresh token persistence.
 	DefaultTokenStorage = "keyring"
 
+	// AuthMethodOpaque authenticates via LLDAP's zero-knowledge OPAQUE handshake.
+	AuthMethodOpaque = "opaque"
+
+	// AuthMethodSimple authenticates via POST /auth/simple/login.
+	AuthMethodSimple = "simple"
+
+	// DefaultAuthMethod selects OPAQUE authentication by default.
+	DefaultAuthMethod = AuthMethodOpaque
+
 	appDirName     = "lldap-tui"
 	configFileName = "config.json"
 	themesDirName  = "themes"
 )
 
+// ParseAuthMethod validates and normalizes an authentication method string.
+// An empty string defaults to [AuthMethodOpaque].
+func ParseAuthMethod(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", AuthMethodOpaque:
+		return AuthMethodOpaque, nil
+	case AuthMethodSimple:
+		return AuthMethodSimple, nil
+	default:
+		return "", fmt.Errorf("invalid auth method %q (expected %q or %q)", raw, AuthMethodOpaque, AuthMethodSimple)
+	}
+}
+
 // Profile holds saved server connection details for a named environment.
 // Passwords are never stored in profiles.
 type Profile struct {
-	URL      string `json:"url"`
-	Username string `json:"username"`
+	URL        string `json:"url"`
+	Username   string `json:"username"`
+	AuthMethod string `json:"auth_method,omitempty"`
 }
 
 // Config holds user-configurable settings for lldap-tui.
@@ -41,11 +65,43 @@ type Config struct {
 	Username       string             `json:"username"`
 	ActiveProfile  string             `json:"active_profile,omitempty"`
 	Profiles       map[string]Profile `json:"profiles,omitempty"`
+	AuthMethod     string             `json:"auth_method,omitempty"`
 	Theme          string             `json:"theme"`
 	ThemesDir      string             `json:"themes_dir"`
 	TimeoutSeconds int                `json:"timeout_seconds"`
 	TokenStorage   string             `json:"token_storage"`
 	Mouse          *bool              `json:"mouse,omitempty"`
+
+	authMethodOverridden bool
+}
+
+// SetAuthMethodOverride sets an explicit runtime auth method override (from
+// environment variables or CLI flags) that takes precedence over per-profile
+// and top-level config values.
+func (c *Config) SetAuthMethodOverride(method string) {
+	c.AuthMethod = method
+	c.authMethodOverridden = true
+}
+
+// EffectiveAuthMethod returns the active auth method honoring runtime
+// overrides, then the active profile's auth_method, then top-level auth_method,
+// and finally [DefaultAuthMethod].
+func (c Config) EffectiveAuthMethod() string {
+	if c.authMethodOverridden {
+		if c.AuthMethod == "" {
+			return DefaultAuthMethod
+		}
+		return c.AuthMethod
+	}
+	if c.ActiveProfile != "" {
+		if prof, ok := c.Profiles[c.ActiveProfile]; ok && prof.AuthMethod != "" {
+			return prof.AuthMethod
+		}
+	}
+	if c.AuthMethod != "" {
+		return c.AuthMethod
+	}
+	return DefaultAuthMethod
 }
 
 // MouseEnabled reports whether mouse tracking is enabled. It defaults to true
@@ -138,6 +194,7 @@ func Load(path string) (Config, error) {
 	cfg.URL = parsed.URL
 	cfg.Username = parsed.Username
 	cfg.ActiveProfile = parsed.ActiveProfile
+	cfg.AuthMethod = parsed.AuthMethod
 	if len(parsed.Profiles) > 0 {
 		cfg.Profiles = maps.Clone(parsed.Profiles)
 		if cfg.ActiveProfile != "" && cfg.URL == "" && cfg.Username == "" {
@@ -173,6 +230,9 @@ func ApplyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("LLDAP_TUI_USERNAME"); v != "" {
 		cfg.Username = v
+	}
+	if v := os.Getenv("LLDAP_TUI_AUTH_METHOD"); v != "" {
+		cfg.SetAuthMethodOverride(v)
 	}
 	if v := os.Getenv("LLDAP_TUI_THEME"); v != "" {
 		cfg.Theme = v
@@ -238,8 +298,10 @@ func SaveConnection(path string, fallback Config, url, username string) error {
 	toSave.URL = url
 	toSave.Username = username
 	if toSave.ActiveProfile != "" && toSave.Profiles != nil {
-		if _, ok := toSave.Profiles[toSave.ActiveProfile]; ok {
-			toSave.Profiles[toSave.ActiveProfile] = Profile{URL: url, Username: username}
+		if existing, ok := toSave.Profiles[toSave.ActiveProfile]; ok {
+			existing.URL = url
+			existing.Username = username
+			toSave.Profiles[toSave.ActiveProfile] = existing
 		}
 	}
 	return Save(path, toSave)
