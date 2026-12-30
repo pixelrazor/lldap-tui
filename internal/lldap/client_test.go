@@ -418,3 +418,98 @@ func TestIsProtectedGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaAndObjectClassMutations(t *testing.T) {
+	seen := make(map[string]map[string]any)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode graphql request: %v", err)
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		for _, op := range []string{
+			"addUserAttribute", "addGroupAttribute",
+			"deleteUserAttribute", "deleteGroupAttribute",
+			"addUserObjectClass", "addGroupObjectClass",
+			"deleteUserObjectClass", "deleteGroupObjectClass",
+		} {
+			if strings.Contains(req.Query, op) {
+				seen[op] = req.Variables
+				_, _ = w.Write([]byte(`{"data":{"` + op + `":{"ok":true}}}`))
+				return
+			}
+		}
+		t.Errorf("unexpected query: %s", req.Query)
+		http.Error(w, "unexpected query", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, WithToken("tok"))
+	ctx := context.Background()
+
+	attr := AddAttributeInput{
+		Name:          "department",
+		AttributeType: AttributeTypeString,
+		IsList:        true,
+		IsVisible:     true,
+		IsEditable:    false,
+	}
+	if err := client.AddUserAttribute(ctx, attr); err != nil {
+		t.Fatalf("AddUserAttribute failed: %v", err)
+	}
+	if err := client.AddGroupAttribute(ctx, attr); err != nil {
+		t.Fatalf("AddGroupAttribute failed: %v", err)
+	}
+	if err := client.DeleteUserAttribute(ctx, "department"); err != nil {
+		t.Fatalf("DeleteUserAttribute failed: %v", err)
+	}
+	if err := client.DeleteGroupAttribute(ctx, "department"); err != nil {
+		t.Fatalf("DeleteGroupAttribute failed: %v", err)
+	}
+	if err := client.AddUserObjectClass(ctx, "posixAccount"); err != nil {
+		t.Fatalf("AddUserObjectClass failed: %v", err)
+	}
+	if err := client.AddGroupObjectClass(ctx, "posixGroup"); err != nil {
+		t.Fatalf("AddGroupObjectClass failed: %v", err)
+	}
+	if err := client.DeleteUserObjectClass(ctx, "posixAccount"); err != nil {
+		t.Fatalf("DeleteUserObjectClass failed: %v", err)
+	}
+	if err := client.DeleteGroupObjectClass(ctx, "posixGroup"); err != nil {
+		t.Fatalf("DeleteGroupObjectClass failed: %v", err)
+	}
+
+	if got := seen["addUserAttribute"]; got["name"] != "department" || got["attributeType"] != AttributeTypeString || got["isList"] != true || got["isVisible"] != true || got["isEditable"] != false {
+		t.Fatalf("unexpected addUserAttribute vars: %+v", got)
+	}
+	for _, op := range []string{
+		"addUserAttribute", "addGroupAttribute",
+		"deleteUserAttribute", "deleteGroupAttribute",
+		"addUserObjectClass", "addGroupObjectClass",
+		"deleteUserObjectClass", "deleteGroupObjectClass",
+	} {
+		if _, ok := seen[op]; !ok {
+			t.Fatalf("expected mutation %q to be called", op)
+		}
+	}
+}
+
+func TestValidateAttributeName(t *testing.T) {
+	valid := []string{"department", "AttrName-01", "posixAccount", "x1"}
+	for _, name := range valid {
+		if err := ValidateAttributeName(name); err != nil {
+			t.Errorf("ValidateAttributeName(%q) unexpected error: %v", name, err)
+		}
+	}
+	invalid := []string{"", "   ", "first_name", "my attr", "bad#char", "café"}
+	for _, name := range invalid {
+		if err := ValidateAttributeName(name); err == nil {
+			t.Errorf("ValidateAttributeName(%q) expected error, got nil", name)
+		}
+	}
+}

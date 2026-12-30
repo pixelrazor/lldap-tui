@@ -17,12 +17,14 @@ import (
 
 const inputWidth = 38
 
-// FieldSpec describes a single input or read-only field in a [Model].
+// FieldSpec describes a single input, read-only, select, or checkbox field in a [Model].
 type FieldSpec struct {
 	Key         string
 	Label       string
 	Placeholder string
 	Value       string
+	Options     []string
+	Checkbox    bool
 	Required    bool
 	ReadOnly    bool
 	Password    bool
@@ -41,8 +43,29 @@ type CancelledMsg struct {
 }
 
 type fieldState struct {
-	spec  FieldSpec
-	input textinput.Model
+	spec       FieldSpec
+	input      textinput.Model
+	optIdx     int
+	checked    bool
+	initialVal string
+}
+
+func (f fieldState) isTextInput() bool {
+	return !f.spec.Checkbox && len(f.spec.Options) == 0
+}
+
+func (f fieldState) currentValue() string {
+	switch {
+	case f.spec.Checkbox:
+		if f.checked {
+			return "true"
+		}
+		return "false"
+	case len(f.spec.Options) > 0:
+		return f.spec.Options[f.optIdx]
+	default:
+		return f.input.Value()
+	}
 }
 
 // Model holds state for a modal form with editable and read-only fields.
@@ -100,17 +123,35 @@ func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd 
 	m.focusOrder = m.focusOrder[:0]
 
 	for i, spec := range fields {
-		in := textinput.New()
-		in.Prompt = ""
-		in.Placeholder = spec.Placeholder
-		if spec.Password {
-			in.EchoMode = textinput.EchoPassword
-			in.EchoCharacter = '•'
+		fs := fieldState{spec: spec}
+		switch {
+		case spec.Checkbox:
+			fs.checked = strings.EqualFold(strings.TrimSpace(spec.Value), "true")
+			fs.initialVal = fs.currentValue()
+		case len(spec.Options) > 0:
+			fs.optIdx = 0
+			for oi, opt := range spec.Options {
+				if opt == spec.Value {
+					fs.optIdx = oi
+					break
+				}
+			}
+			fs.initialVal = fs.currentValue()
+		default:
+			in := textinput.New()
+			in.Prompt = ""
+			in.Placeholder = spec.Placeholder
+			if spec.Password {
+				in.EchoMode = textinput.EchoPassword
+				in.EchoCharacter = '•'
+			}
+			in.SetValue(spec.Value)
+			in.SetWidth(inputWidth)
+			in.SetStyles(m.styles.TextInput)
+			fs.input = in
+			fs.initialVal = spec.Value
 		}
-		in.SetValue(spec.Value)
-		in.SetWidth(inputWidth)
-		in.SetStyles(m.styles.TextInput)
-		m.fields[i] = fieldState{spec: spec, input: in}
+		m.fields[i] = fs
 		if !spec.ReadOnly {
 			m.focusOrder = append(m.focusOrder, i)
 		}
@@ -142,7 +183,7 @@ func (m Model) isDirty() bool {
 		if f.spec.ReadOnly {
 			continue
 		}
-		if f.input.Value() != f.spec.Value {
+		if f.currentValue() != f.initialVal {
 			return true
 		}
 	}
@@ -174,7 +215,9 @@ func (m *Model) setFocusPos(pos int) tea.Cmd {
 	}
 	if m.focusPos < len(m.focusOrder) {
 		fieldIdx := m.focusOrder[m.focusPos]
-		return m.fields[fieldIdx].input.Focus()
+		if m.fields[fieldIdx].isTextInput() {
+			return m.fields[fieldIdx].input.Focus()
+		}
 	}
 	return nil
 }
@@ -206,7 +249,17 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			key := strings.TrimPrefix(id, "form.field.")
 			for pos, fieldIdx := range m.focusOrder {
 				if m.fields[fieldIdx].spec.Key == key {
-					return m, m.setFocusPos(pos)
+					cmd := m.setFocusPos(pos)
+					f := &m.fields[fieldIdx]
+					switch {
+					case f.spec.Checkbox:
+						f.checked = !f.checked
+						m.errMsg = ""
+					case len(f.spec.Options) > 0:
+						f.optIdx = (f.optIdx + 1) % len(f.spec.Options)
+						m.errMsg = ""
+					}
+					return m, cmd
 				}
 			}
 			return m, nil
@@ -238,6 +291,33 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			if m.focusPos == m.submitPos() {
 				return m, m.setFocusPos(m.cancelPos())
 			}
+			if m.focusPos < len(m.focusOrder) {
+				f := &m.fields[m.focusOrder[m.focusPos]]
+				if len(f.spec.Options) > 0 {
+					n := len(f.spec.Options)
+					if msg.String() == "left" {
+						f.optIdx = (f.optIdx - 1 + n) % n
+					} else {
+						f.optIdx = (f.optIdx + 1) % n
+					}
+					m.errMsg = ""
+					return m, nil
+				}
+			}
+		case " ", "space":
+			if m.focusPos < len(m.focusOrder) {
+				f := &m.fields[m.focusOrder[m.focusPos]]
+				switch {
+				case f.spec.Checkbox:
+					f.checked = !f.checked
+					m.errMsg = ""
+					return m, nil
+				case len(f.spec.Options) > 0:
+					f.optIdx = (f.optIdx + 1) % len(f.spec.Options)
+					m.errMsg = ""
+					return m, nil
+				}
+			}
 		case "enter":
 			switch {
 			case m.focusPos == m.cancelPos():
@@ -251,6 +331,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 
 		if m.focusPos < len(m.focusOrder) {
 			fieldIdx := m.focusOrder[m.focusPos]
+			if !m.fields[fieldIdx].isTextInput() {
+				return m, nil
+			}
 			before := m.fields[fieldIdx].input.Value()
 			var cmd tea.Cmd
 			m.fields[fieldIdx].input, cmd = m.fields[fieldIdx].input.Update(msg)
@@ -263,6 +346,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 	default:
 		if m.focusPos < len(m.focusOrder) {
 			fieldIdx := m.focusOrder[m.focusPos]
+			if !m.fields[fieldIdx].isTextInput() {
+				return m, nil
+			}
 			var cmd tea.Cmd
 			m.fields[fieldIdx].input, cmd = m.fields[fieldIdx].input.Update(msg)
 			return m, cmd
@@ -281,8 +367,8 @@ func (m Model) cancel() (Model, tea.Cmd) {
 func (m Model) submit() (Model, tea.Cmd) {
 	values := make(map[string]string, len(m.fields))
 	for _, f := range m.fields {
-		val := f.input.Value()
-		if !f.spec.Password {
+		val := f.currentValue()
+		if f.isTextInput() && !f.spec.Password {
 			val = strings.TrimSpace(val)
 		}
 		if f.spec.ReadOnly {
@@ -363,14 +449,23 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 	}
 	var fieldZones []pendingZone
 
+	focusPosByIdx := make(map[int]int, len(m.focusOrder))
+	for pos, idx := range m.focusOrder {
+		focusPosByIdx[idx] = pos
+	}
+
 	for i := start; i < end; i++ {
 		f := m.fields[i]
-		label := f.spec.Label
-		if f.spec.Required && !f.spec.ReadOnly {
-			label += " *"
+		zoneID := "form.field." + f.spec.Key
+		focused := false
+		if pos, ok := focusPosByIdx[i]; ok && pos == m.focusPos {
+			focused = true
 		}
-		if f.spec.ReadOnly {
-			label += " (read-only)"
+		hovered := m.hovered == zoneID
+
+		switch {
+		case f.spec.ReadOnly:
+			label := f.spec.Label + " (read-only)"
 			lblLine := m.styles.Muted.Render(label)
 			lines = append(lines, lblLine)
 			relY += lipgloss.Height(lblLine)
@@ -378,14 +473,64 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			valLine := m.styles.Muted.Render(val)
 			lines = append(lines, valLine)
 			relY += lipgloss.Height(valLine)
-		} else {
+
+		case f.spec.Checkbox:
+			mark := "[ ]"
+			if f.checked {
+				mark = "[x]"
+			}
+			text := fmt.Sprintf("%s %s", mark, f.spec.Label)
+			style := m.styles.Checkbox
+			if focused {
+				style = m.styles.ListSelected
+			} else if hovered {
+				style = m.styles.ListHover
+			}
+			rendered := style.Width(inputWidth).Render(text)
+			lines = append(lines, rendered)
+			fieldZones = append(fieldZones, pendingZone{
+				id: zoneID,
+				y:  relY,
+				w:  inputWidth + 2,
+			})
+			relY += lipgloss.Height(rendered)
+
+		case len(f.spec.Options) > 0:
+			label := f.spec.Label
+			if f.spec.Required {
+				label += " *"
+			}
+			lblLine := m.styles.DetailKey.Width(inputWidth).Render(label)
+			lines = append(lines, lblLine)
+			relY += lipgloss.Height(lblLine)
+			valText := fmt.Sprintf("◀ %s ▶", f.spec.Options[f.optIdx])
+			style := m.styles.DetailValue
+			if focused {
+				style = m.styles.ListSelected
+			} else if hovered {
+				style = m.styles.ListHover
+			}
+			rendered := style.Width(inputWidth).Render(valText)
+			lines = append(lines, rendered)
+			fieldZones = append(fieldZones, pendingZone{
+				id: zoneID,
+				y:  relY,
+				w:  inputWidth + 2,
+			})
+			relY += lipgloss.Height(rendered)
+
+		default:
+			label := f.spec.Label
+			if f.spec.Required {
+				label += " *"
+			}
 			lblLine := m.styles.DetailKey.Width(inputWidth).Render(label)
 			lines = append(lines, lblLine)
 			relY += lipgloss.Height(lblLine)
 			rendered := f.input.View()
 			lines = append(lines, rendered)
 			fieldZones = append(fieldZones, pendingZone{
-				id: "form.field." + f.spec.Key,
+				id: zoneID,
 				y:  relY,
 				w:  inputWidth + 2,
 			})

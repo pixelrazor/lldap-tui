@@ -13,6 +13,14 @@ type AuthTokens struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
+// Supported LLDAP attribute types matching upstream AttributeType enum.
+const (
+	AttributeTypeString    = "STRING"
+	AttributeTypeInteger   = "INTEGER"
+	AttributeTypeDateTime  = "DATE_TIME"
+	AttributeTypeJPEGPhoto = "JPEG_PHOTO"
+)
+
 // AttributeSchema describes a single user or group attribute definition in LLDAP.
 type AttributeSchema struct {
 	Name          string `json:"name"`
@@ -22,6 +30,16 @@ type AttributeSchema struct {
 	IsEditable    bool   `json:"isEditable"`
 	IsHardcoded   bool   `json:"isHardcoded"`
 	IsReadonly    bool   `json:"isReadonly"`
+}
+
+// AddAttributeInput defines parameters for [Client.AddUserAttribute] and
+// [Client.AddGroupAttribute].
+type AddAttributeInput struct {
+	Name          string `json:"name"`
+	AttributeType string `json:"attributeType"`
+	IsList        bool   `json:"isList"`
+	IsVisible     bool   `json:"isVisible"`
+	IsEditable    bool   `json:"isEditable"`
 }
 
 // AttributeValue represents an attribute value attached to a [User] or [Group].
@@ -57,6 +75,7 @@ type User struct {
 	DisplayName  string           `json:"displayName"`
 	FirstName    string           `json:"firstName"`
 	LastName     string           `json:"lastName"`
+	Avatar       string           `json:"avatar,omitempty"`
 	CreationDate string           `json:"creationDate"`
 	UUID         string           `json:"uuid"`
 	Attributes   []AttributeValue `json:"attributes,omitempty"`
@@ -122,6 +141,23 @@ type UpdateGroupInput struct {
 // (prefixed with "lldap_") that should not be renamed or deleted.
 func IsProtectedGroup(name string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), "lldap_")
+}
+
+// ValidateAttributeName checks that name matches upstream LLDAP rules:
+// non-empty and containing only ASCII letters (a-z, A-Z), digits (0-9), and dash (-).
+func ValidateAttributeName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fmt.Errorf("name is required")
+	}
+	for _, r := range trimmed {
+		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isDigit := r >= '0' && r <= '9'
+		if !isLetter && !isDigit && r != '-' {
+			return fmt.Errorf("invalid character %q: allowed characters are a-z, A-Z, 0-9, and -", r)
+		}
+	}
+	return nil
 }
 
 // GraphQLError represents a single error entry returned in a GraphQL response.

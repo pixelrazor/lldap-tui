@@ -362,6 +362,10 @@ func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
 			lastName
 			creationDate
 			uuid
+			attributes {
+				name
+				value
+			}
 			groups {
 				id
 				displayName
@@ -415,6 +419,10 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 			displayName
 			creationDate
 			uuid
+			attributes {
+				name
+				value
+			}
 			users {
 				id
 				displayName
@@ -631,4 +639,96 @@ func (c *Client) RemoveUserFromGroup(ctx context.Context, userID string, groupID
 		"userId":  userID,
 		"groupId": groupID,
 	}, nil)
+}
+
+// AddUserAttribute adds a custom attribute definition to the user schema.
+func (c *Client) AddUserAttribute(ctx context.Context, input AddAttributeInput) error {
+	const mutation = `mutation ($name: String!, $attributeType: AttributeType!, $isList: Boolean!, $isVisible: Boolean!, $isEditable: Boolean!) {
+		addUserAttribute(name: $name, attributeType: $attributeType, isList: $isList, isVisible: $isVisible, isEditable: $isEditable) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{
+		"name":          input.Name,
+		"attributeType": input.AttributeType,
+		"isList":        input.IsList,
+		"isVisible":     input.IsVisible,
+		"isEditable":    input.IsEditable,
+	}, nil)
+}
+
+// AddGroupAttribute adds a custom attribute definition to the group schema.
+func (c *Client) AddGroupAttribute(ctx context.Context, input AddAttributeInput) error {
+	const mutation = `mutation ($name: String!, $attributeType: AttributeType!, $isList: Boolean!, $isVisible: Boolean!, $isEditable: Boolean!) {
+		addGroupAttribute(name: $name, attributeType: $attributeType, isList: $isList, isVisible: $isVisible, isEditable: $isEditable) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{
+		"name":          input.Name,
+		"attributeType": input.AttributeType,
+		"isList":        input.IsList,
+		"isVisible":     input.IsVisible,
+		"isEditable":    input.IsEditable,
+	}, nil)
+}
+
+// DeleteUserAttribute removes a custom attribute from the user schema.
+func (c *Client) DeleteUserAttribute(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		deleteUserAttribute(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
+}
+
+// DeleteGroupAttribute removes a custom attribute from the group schema.
+func (c *Client) DeleteGroupAttribute(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		deleteGroupAttribute(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
+}
+
+// AddUserObjectClass adds an extra LDAP object class to the user schema.
+func (c *Client) AddUserObjectClass(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		addUserObjectClass(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
+}
+
+// AddGroupObjectClass adds an extra LDAP object class to the group schema.
+func (c *Client) AddGroupObjectClass(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		addGroupObjectClass(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
+}
+
+// DeleteUserObjectClass removes an extra LDAP object class from the user schema.
+func (c *Client) DeleteUserObjectClass(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		deleteUserObjectClass(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
+}
+
+// DeleteGroupObjectClass removes an extra LDAP object class from the group schema.
+func (c *Client) DeleteGroupObjectClass(ctx context.Context, name string) error {
+	const mutation = `mutation ($name: String!) {
+		deleteGroupObjectClass(name: $name) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"name": name}, nil)
 }
