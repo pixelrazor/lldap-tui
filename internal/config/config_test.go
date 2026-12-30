@@ -150,3 +150,72 @@ func TestMouseConfigDefaultAndEnv(t *testing.T) {
 		t.Fatal("expected LLDAP_TUI_MOUSE=1 to enable mouse")
 	}
 }
+
+func TestSaveConnectionCreatesNewConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.json")
+	fallback := DefaultConfig()
+	fallback.TokenStorage = "file"
+
+	if err := SaveConnection(path, fallback, "https://ldap.example.com", "alice"); err != nil {
+		t.Fatalf("SaveConnection failed: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat failed: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected file mode 0600, got %o", perm)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got.URL != "https://ldap.example.com" || got.Username != "alice" {
+		t.Fatalf("unexpected saved connection: %+v", got)
+	}
+	if got.TokenStorage != "file" {
+		t.Fatalf("expected fallback token storage %q to be kept, got %q", "file", got.TokenStorage)
+	}
+}
+
+func TestSaveConnectionPreservesExistingPreferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	mouseTrue := true
+	existing := Config{
+		URL:            "https://old.example.com",
+		Username:       "olduser",
+		Theme:          "nord",
+		ThemesDir:      "/opt/themes",
+		TimeoutSeconds: 30,
+		TokenStorage:   "file",
+		Mouse:          &mouseTrue,
+	}
+	if err := Save(path, existing); err != nil {
+		t.Fatalf("Save existing failed: %v", err)
+	}
+
+	mouseFalse := false
+	fallback := Config{
+		Theme:          "dracula",
+		ThemesDir:      "/other/themes",
+		TimeoutSeconds: 5,
+		TokenStorage:   "none",
+		Mouse:          &mouseFalse,
+	}
+	if err := SaveConnection(path, fallback, "https://new.example.com", "admin"); err != nil {
+		t.Fatalf("SaveConnection failed: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got.URL != "https://new.example.com" || got.Username != "admin" {
+		t.Fatalf("unexpected updated connection: %+v", got)
+	}
+	if got.Theme != "nord" || got.ThemesDir != "/opt/themes" || got.TimeoutSeconds != 30 || got.TokenStorage != "file" || !got.MouseEnabled() {
+		t.Fatalf("expected existing preferences to be preserved, got: %+v", got)
+	}
+}

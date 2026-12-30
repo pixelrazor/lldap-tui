@@ -36,7 +36,9 @@ make build
 
 ### Connect to an LLDAP Server
 
-By default, `./bin/lldap-tui` shows an interactive masked login screen (`EchoPassword`) and saves only the revocable refresh token in your OS keyring (with a 2-second timeout; never stores passwords). For headless or scripted runs, you can also pass credentials via environment variable:
+By default, `./bin/lldap-tui` shows an interactive masked login screen (`EchoPassword`). After a successful sign-in, your server URL and username are saved in `~/.config/lldap-tui/config.json` (`0600`, never passwords). When **Remember session** is enabled, the revocable refresh token is stored in your OS keyring (with a 2-second timeout) so running `./bin/lldap-tui` with no flags automatically logs you back in. On headless Linux servers without a desktop keyring, set `"token_storage": "file"` in `config.json` to opt into `0600` file storage.
+
+For headless or scripted runs, you can also pass credentials via environment variable:
 
 ```bash
 LLDAP_TUI_PASSWORD="your-password" ./bin/lldap-tui \

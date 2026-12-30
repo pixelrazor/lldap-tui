@@ -1,14 +1,19 @@
 package tui
 
 import (
+	"context"
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/pixelrazor/lldap-tui/internal/config"
+	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/themepicker"
@@ -227,5 +232,199 @@ func TestLoginFlowThroughAppUpdate(t *testing.T) {
 	}
 	if _, ok := quitCmd().(tea.QuitMsg); !ok {
 		t.Fatalf("expected tea.QuitMsg, got %T", quitCmd())
+	}
+}
+
+func testJWT(payload string) string {
+	h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	p := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	return h + "." + p + ".sig"
+}
+
+func TestLoginPersistsConnectionAndAutoLoginsOnRestart(t *testing.T) {
+	adminJWT := testJWT(`{"user":"admin","groups":["lldap_admin"]}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/auth/simple/login":
+			_, _ = w.Write([]byte(`{"token":"` + adminJWT + `","refreshToken":"refresh-1"}`))
+		case "/auth/refresh":
+			if r.Header.Get("refresh-token") != "refresh-1" {
+				http.Error(w, "invalid refresh token", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"token":"` + adminJWT + `","refreshToken":"refresh-2"}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"users":[],"groups":[],"schema":{"userSchema":{"attributes":[]},"groupSchema":{"attributes":[]}}}}`))
+		}
+	}))
+	defer srv.Close()
+
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "config.json")
+	fileStore := session.NewFileStore(filepath.Join(tmpDir, "session.json"))
+
+	// First run: start with no URL or username configured.
+	cfg := config.DefaultConfig()
+	cfg.TokenStorage = "file"
+	app := NewApp(Options{
+		Config:       cfg,
+		ConfigPath:   cfgPath,
+		Registry:     theme.NewRegistry(),
+		SessionStore: fileStore,
+	})
+	if app.pendingAuth {
+		t.Fatal("expected pendingAuth to be false on fresh config")
+	}
+
+	// Type URL, Enter -> Username, Enter -> Password, Enter to submit (Remember defaults on).
+	for _, r := range srv.URL {
+		m, _ := app.Update(keyPress(r, string(r)))
+		app = m.(App)
+	}
+	m, _ := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	app = m.(App)
+	for _, r := range "admin" {
+		m, _ = app.Update(keyPress(r, string(r)))
+		app = m.(App)
+	}
+	m, _ = app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	app = m.(App)
+	for _, r := range "secret" {
+		m, _ = app.Update(keyPress(r, string(r)))
+		app = m.(App)
+	}
+	m, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	app = m.(App)
+
+	for _, msg := range collectMsgs(cmd) {
+		m, nextCmd := app.Update(msg)
+		app = m.(App)
+		for _, msg2 := range collectMsgs(nextCmd) {
+			m, _ = app.Update(msg2)
+			app = m.(App)
+		}
+	}
+	if app.mode != modeWorkspace || !app.connected {
+		t.Fatalf("expected first login to enter workspace, mode=%v connected=%v", app.mode, app.connected)
+	}
+
+	savedCfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	if savedCfg.URL != srv.URL || savedCfg.Username != "admin" {
+		t.Fatalf("expected saved URL=%q user=%q, got %+v", srv.URL, "admin", savedCfg)
+	}
+	tok, err := fileStore.Get(context.Background(), srv.URL, "admin")
+	if err != nil || tok != "refresh-1" {
+		t.Fatalf("expected saved refresh-1 token, got %q err=%v", tok, err)
+	}
+
+	// Second run ("bare lldap-tui"): load saved config with no CLI flags.
+	app2 := NewApp(Options{
+		Config:       savedCfg,
+		ConfigPath:   cfgPath,
+		Registry:     theme.NewRegistry(),
+		SessionStore: fileStore,
+	})
+	if !app2.pendingAuth {
+		t.Fatal("expected pendingAuth to be true on restart with saved config")
+	}
+	for _, msg := range collectMsgs(app2.Init()) {
+		m, nextCmd := app2.Update(msg)
+		app2 = m.(App)
+		for _, msg2 := range collectMsgs(nextCmd) {
+			m, _ = app2.Update(msg2)
+			app2 = m.(App)
+		}
+	}
+	if app2.mode != modeWorkspace || !app2.connected {
+		t.Fatalf("expected auto-login on restart to enter workspace, mode=%v connected=%v status=%q", app2.mode, app2.connected, app2.statusMsg)
+	}
+	if app2.currentURL != srv.URL || app2.currentUser != "admin" {
+		t.Fatalf("unexpected restored connection: url=%q user=%q", app2.currentURL, app2.currentUser)
+	}
+	// Rotated refresh token from /auth/refresh should be persisted.
+	tok2, err := fileStore.Get(context.Background(), srv.URL, "admin")
+	if err != nil || tok2 != "refresh-2" {
+		t.Fatalf("expected rotated refresh-2 token, got %q err=%v", tok2, err)
+	}
+}
+
+func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "config.json")
+	fileStore := session.NewFileStore(filepath.Join(tmpDir, "session.json"))
+	url := "https://ldap.example.com"
+
+	cfg := config.DefaultConfig()
+	cfg.TokenStorage = "file"
+	app := NewApp(Options{
+		Config:       cfg,
+		ConfigPath:   cfgPath,
+		Registry:     theme.NewRegistry(),
+		SessionStore: fileStore,
+	})
+
+	// User A logs in with Remember: true.
+	m, _ := app.Update(login.SuccessMsg{
+		URL:      url,
+		Username: "alice",
+		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"alice","groups":["lldap_admin"]}`), RefreshToken: "rt-alice"},
+		Remember: true,
+		Client:   lldap.NewClient(url),
+	})
+	app = m.(App)
+
+	if tok, err := fileStore.Get(context.Background(), url, "alice"); err != nil || tok != "rt-alice" {
+		t.Fatalf("expected alice token stored, got %q err=%v", tok, err)
+	}
+
+	// User B logs in with Remember: true -> replaces alice's saved session.
+	m, _ = app.Update(login.SuccessMsg{
+		URL:      url,
+		Username: "bob",
+		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob"},
+		Remember: true,
+		Client:   lldap.NewClient(url),
+	})
+	app = m.(App)
+
+	if _, err := fileStore.Get(context.Background(), url, "alice"); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("expected alice token removed after bob login, got err=%v", err)
+	}
+	if tok, err := fileStore.Get(context.Background(), url, "bob"); err != nil || tok != "rt-bob" {
+		t.Fatalf("expected bob token stored, got %q err=%v", tok, err)
+	}
+	savedCfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	if savedCfg.URL != url || savedCfg.Username != "bob" {
+		t.Fatalf("expected config updated to bob, got %+v", savedCfg)
+	}
+
+	// User B logs in with Remember: false -> removes stored token while keeping URL/username in config.
+	m, cmd := app.Update(login.SuccessMsg{
+		URL:      url,
+		Username: "bob",
+		Tokens:   lldap.AuthTokens{Token: testJWT(`{"user":"bob","groups":["lldap_admin"]}`), RefreshToken: "rt-bob-2"},
+		Remember: false,
+		Client:   lldap.NewClient(url),
+	})
+	_ = m.(App)
+	for _, msg := range collectMsgs(cmd) {
+		_ = msg
+	}
+	if _, err := fileStore.Get(context.Background(), url, "bob"); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("expected bob token removed when Remember is false, got err=%v", err)
+	}
+	savedCfg, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	if savedCfg.URL != url || savedCfg.Username != "bob" {
+		t.Fatalf("expected config URL/username preserved, got %+v", savedCfg)
 	}
 }
