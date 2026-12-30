@@ -90,7 +90,7 @@ type CreateUserInput struct {
 	Attributes  []AttributeValueInput `json:"attributes,omitempty"`
 }
 
-// UpdateUserInput represents the GraphQL UpdateUserInput type.
+// UpdateUserInput represents the GraphQL UpdateUserInput type accepted by [Client.UpdateUser].
 type UpdateUserInput struct {
 	ID               string                `json:"id"`
 	Email            *string               `json:"email,omitempty"`
@@ -100,6 +100,28 @@ type UpdateUserInput struct {
 	Avatar           *string               `json:"avatar,omitempty"`
 	RemoveAttributes []string              `json:"removeAttributes,omitempty"`
 	InsertAttributes []AttributeValueInput `json:"insertAttributes,omitempty"`
+}
+
+// CreateGroupInput represents the GraphQL CreateGroupInput type accepted by
+// [Client.CreateGroupWithDetails].
+type CreateGroupInput struct {
+	DisplayName string                `json:"displayName"`
+	Attributes  []AttributeValueInput `json:"attributes,omitempty"`
+}
+
+// UpdateGroupInput represents the GraphQL UpdateGroupInput type accepted by
+// [Client.UpdateGroup].
+type UpdateGroupInput struct {
+	ID               int                   `json:"id"`
+	DisplayName      *string               `json:"displayName,omitempty"`
+	RemoveAttributes []string              `json:"removeAttributes,omitempty"`
+	InsertAttributes []AttributeValueInput `json:"insertAttributes,omitempty"`
+}
+
+// IsProtectedGroup reports whether name identifies a built-in LLDAP system group
+// (prefixed with "lldap_") that should not be renamed or deleted.
+func IsProtectedGroup(name string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), "lldap_")
 }
 
 // GraphQLError represents a single error entry returned in a GraphQL response.

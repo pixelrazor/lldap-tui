@@ -535,6 +535,16 @@ func (c *Client) CreateUser(ctx context.Context, input CreateUserInput) (*User, 
 	return resp.CreateUser, nil
 }
 
+// UpdateUser updates an existing user record via the updateUser mutation.
+func (c *Client) UpdateUser(ctx context.Context, input UpdateUserInput) error {
+	const mutation = `mutation ($user: UpdateUserInput!) {
+		updateUser(user: $user) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"user": input}, nil)
+}
+
 // DeleteUser removes a user by ID.
 func (c *Client) DeleteUser(ctx context.Context, userID string) error {
 	const mutation = `mutation ($userId: String!) {
@@ -562,6 +572,36 @@ func (c *Client) CreateGroup(ctx context.Context, name string) (*Group, error) {
 		return nil, err
 	}
 	return resp.CreateGroup, nil
+}
+
+// CreateGroupWithDetails creates a new group with optional attributes via
+// createGroupWithDetails.
+func (c *Client) CreateGroupWithDetails(ctx context.Context, input CreateGroupInput) (*Group, error) {
+	const mutation = `mutation ($request: CreateGroupInput!) {
+		createGroupWithDetails(request: $request) {
+			id
+			displayName
+			creationDate
+			uuid
+		}
+	}`
+	var resp struct {
+		CreateGroupWithDetails *Group `json:"createGroupWithDetails"`
+	}
+	if err := c.DoGraphQL(ctx, mutation, map[string]any{"request": input}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.CreateGroupWithDetails, nil
+}
+
+// UpdateGroup updates an existing group's display name or attributes.
+func (c *Client) UpdateGroup(ctx context.Context, input UpdateGroupInput) error {
+	const mutation = `mutation ($group: UpdateGroupInput!) {
+		updateGroup(group: $group) {
+			ok
+		}
+	}`
+	return c.DoGraphQL(ctx, mutation, map[string]any{"group": input}, nil)
 }
 
 // DeleteGroup removes a group by numeric ID.
