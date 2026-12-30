@@ -439,12 +439,15 @@ func (unavailableKeyringStore) Policy() session.Policy { return session.PolicyKe
 func (unavailableKeyringStore) Probe(context.Context) error {
 	return session.ErrKeyringUnavailable
 }
+
 func (unavailableKeyringStore) Get(context.Context, string, string) (string, error) {
 	return "", session.ErrKeyringUnavailable
 }
+
 func (unavailableKeyringStore) Set(context.Context, string, string, string) error {
 	return session.ErrKeyringUnavailable
 }
+
 func (unavailableKeyringStore) Delete(context.Context, string, string) error {
 	return session.ErrKeyringUnavailable
 }
