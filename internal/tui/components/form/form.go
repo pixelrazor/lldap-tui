@@ -25,6 +25,7 @@ type FieldSpec struct {
 	Value       string
 	Required    bool
 	ReadOnly    bool
+	Password    bool
 	Validate    func(string) error
 }
 
@@ -55,6 +56,7 @@ type Model struct {
 	focusOrder  []int // indices into fields for editable inputs
 	focusPos    int   // [0..len-1] editable fields, len = Cancel, len+1 = Submit
 	hovered     string
+	validator   func(map[string]string) error
 	styles      theme.Styles
 }
 
@@ -71,6 +73,12 @@ func (m *Model) SetStyles(styles theme.Styles) {
 	}
 }
 
+// SetFormValidator registers an optional cross-field validator run on submit
+// after individual field validators pass.
+func (m *Model) SetFormValidator(fn func(map[string]string) error) {
+	m.validator = fn
+}
+
 // IsOpen reports whether the form modal is currently displayed.
 func (m Model) IsOpen() bool {
 	return m.open
@@ -85,6 +93,7 @@ func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd 
 	m.submitLabel = cmp.Or(submitLabel, "Save")
 	m.errMsg = ""
 	m.hovered = ""
+	m.validator = nil
 	m.fields = make([]fieldState, len(fields))
 	m.focusOrder = m.focusOrder[:0]
 
@@ -92,6 +101,10 @@ func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd 
 		in := textinput.New()
 		in.Prompt = ""
 		in.Placeholder = spec.Placeholder
+		if spec.Password {
+			in.EchoMode = textinput.EchoPassword
+			in.EchoCharacter = '•'
+		}
 		in.SetValue(spec.Value)
 		in.SetWidth(inputWidth)
 		in.SetStyles(m.styles.TextInput)
@@ -234,7 +247,10 @@ func (m Model) cancel() (Model, tea.Cmd) {
 func (m Model) submit() (Model, tea.Cmd) {
 	values := make(map[string]string, len(m.fields))
 	for _, f := range m.fields {
-		val := strings.TrimSpace(f.input.Value())
+		val := f.input.Value()
+		if !f.spec.Password {
+			val = strings.TrimSpace(val)
+		}
 		if f.spec.ReadOnly {
 			values[f.spec.Key] = f.spec.Value
 			continue
@@ -250,6 +266,12 @@ func (m Model) submit() (Model, tea.Cmd) {
 			}
 		}
 		values[f.spec.Key] = val
+	}
+	if m.validator != nil {
+		if err := m.validator(values); err != nil {
+			m.errMsg = err.Error()
+			return m, nil
+		}
 	}
 	id := m.id
 	m.Close()

@@ -18,6 +18,7 @@ type KeyMap struct {
 	Edit        key.Binding
 	Delete      key.Binding
 	Members     key.Binding
+	SetPassword key.Binding
 	CycleTheme  key.Binding
 	ThemePicker key.Binding
 	Refresh     key.Binding
@@ -77,6 +78,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("m"),
 			key.WithHelp("m", "members"),
 		),
+		SetPassword: key.NewBinding(
+			key.WithKeys("p"),
+			key.WithHelp("p", "password"),
+		),
 		CycleTheme: key.NewBinding(
 			key.WithKeys("t"),
 			key.WithHelp("t", "cycle theme"),
@@ -106,7 +111,7 @@ func DefaultKeyMap() KeyMap {
 
 // ShortHelp returns a compact list of bindings for the footer bar.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
 }
 
 // FullHelp returns grouped bindings for expanded help mode.
@@ -114,7 +119,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PrevTab, k.NextTab},
 		{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
-		{k.Create, k.Edit, k.Delete, k.Members},
+		{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword},
 		{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 	}
 }

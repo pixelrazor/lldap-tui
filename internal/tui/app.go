@@ -498,10 +498,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case form.SubmitMsg:
-		if msg.ID == formGroupCreateID || strings.HasPrefix(msg.ID, formGroupEditPrefix) {
+		switch {
+		case msg.ID == formGroupCreateID || strings.HasPrefix(msg.ID, formGroupEditPrefix):
 			return m, tea.Batch(toastCmd, m.handleGroupFormSubmit(msg))
+		case strings.HasPrefix(msg.ID, formPasswordPrefix):
+			return m, tea.Batch(toastCmd, m.handlePasswordFormSubmit(msg))
+		default:
+			return m, tea.Batch(toastCmd, m.handleUserFormSubmit(msg))
 		}
-		return m, tea.Batch(toastCmd, m.handleUserFormSubmit(msg))
 
 	case form.CancelledMsg:
 		return m, toastCmd
@@ -806,6 +810,13 @@ func (m App) updateWorkspaceKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openUserMembershipsModal()
 		case TabGroups:
 			return m, m.openGroupMembersModal()
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.SetPassword):
+		if m.activeTab == TabUsers {
+			if item, ok := m.usersView.Selected(); ok {
+				return m, m.openSetPasswordModal(item.ID)
+			}
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.CycleTheme):
