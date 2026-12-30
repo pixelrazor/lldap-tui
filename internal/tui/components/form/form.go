@@ -47,17 +47,18 @@ type fieldState struct {
 
 // Model holds state for a modal form with editable and read-only fields.
 type Model struct {
-	open        bool
-	id          string
-	title       string
-	submitLabel string
-	errMsg      string
-	fields      []fieldState
-	focusOrder  []int // indices into fields for editable inputs
-	focusPos    int   // [0..len-1] editable fields, len = Cancel, len+1 = Submit
-	hovered     string
-	validator   func(map[string]string) error
-	styles      theme.Styles
+	open         bool
+	id           string
+	title        string
+	submitLabel  string
+	errMsg       string
+	fields       []fieldState
+	focusOrder   []int // indices into fields for editable inputs
+	focusPos     int   // [0..len-1] editable fields, len = Cancel, len+1 = Submit
+	hovered      string
+	scrollOffset int
+	validator    func(map[string]string) error
+	styles       theme.Styles
 }
 
 // New constructs a closed [Model] styled with styles.
@@ -93,6 +94,7 @@ func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd 
 	m.submitLabel = cmp.Or(submitLabel, "Save")
 	m.errMsg = ""
 	m.hovered = ""
+	m.scrollOffset = 0
 	m.validator = nil
 	m.fields = make([]fieldState, len(fields))
 	m.focusOrder = m.focusOrder[:0]
@@ -120,14 +122,31 @@ func (m *Model) Open(id, title, submitLabel string, fields []FieldSpec) tea.Cmd 
 	return m.setFocusPos(1) // Submit button
 }
 
-// Close hides the modal without emitting a message.
+// Close hides the modal without emitting a message and clears all field values.
 func (m *Model) Close() {
 	m.open = false
 	m.errMsg = ""
 	m.hovered = ""
+	m.scrollOffset = 0
 	for i := range m.fields {
+		m.fields[i].input.SetValue("")
 		m.fields[i].input.Blur()
 	}
+	m.fields = nil
+	m.focusOrder = nil
+	m.validator = nil
+}
+
+func (m Model) isDirty() bool {
+	for _, f := range m.fields {
+		if f.spec.ReadOnly {
+			continue
+		}
+		if f.input.Value() != f.spec.Value {
+			return true
+		}
+	}
+	return false
 }
 
 // SetError displays an inline validation or server error message inside the form.
@@ -196,6 +215,10 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		case ok && id == "form.submit":
 			return m.submit()
 		case !ok || (id != "modal.form" && !strings.HasPrefix(id, "form.")):
+			if m.isDirty() {
+				m.errMsg = "Unsaved changes — press Esc or click Cancel to discard"
+				return m, nil
+			}
 			return m.cancel()
 		}
 		return m, nil
@@ -228,9 +251,12 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 
 		if m.focusPos < len(m.focusOrder) {
 			fieldIdx := m.focusOrder[m.focusPos]
+			before := m.fields[fieldIdx].input.Value()
 			var cmd tea.Cmd
 			m.fields[fieldIdx].input, cmd = m.fields[fieldIdx].input.Update(msg)
-			m.errMsg = ""
+			if m.fields[fieldIdx].input.Value() != before {
+				m.errMsg = ""
+			}
 			return m, cmd
 		}
 	}
@@ -286,11 +312,41 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 		return ""
 	}
 
-	lines := []string{
-		m.styles.ModalTitle.Render(m.title),
+	titleLine := m.styles.ModalTitle.Render(m.title)
+	lines := []string{titleLine}
+	// Modal border (1) + top padding (1) + rendered title block height.
+	relY := 2 + lipgloss.Height(titleLine)
+
+	// Each field takes 2 rows (label + input) plus 1 spacer row between fields.
+	// Reserve chrome: border(2) + padding(2) + title(2) + blank(1) + buttons(1) + optional err(2) + scroll hint(1).
+	reserved := 11
+	maxVisible := len(m.fields)
+	if height > 0 {
+		avail := max(height-reserved, 3)
+		fit := max((avail+1)/3, 1)
+		if fit < maxVisible {
+			maxVisible = fit
+		}
 	}
-	// Modal border (1) + top padding (1) + ModalTitle line (1) + MarginBottom (1) = 4.
-	relY := 4
+
+	start := m.scrollOffset
+	if start < 0 {
+		start = 0
+	}
+	if start > len(m.fields)-maxVisible {
+		start = len(m.fields) - maxVisible
+	}
+	// Keep focused editable field inside the visible window.
+	if m.focusPos < len(m.focusOrder) {
+		fIdx := m.focusOrder[m.focusPos]
+		if fIdx < start {
+			start = fIdx
+		}
+		if fIdx >= start+maxVisible {
+			start = fIdx - maxVisible + 1
+		}
+	}
+	end := min(start+maxVisible, len(m.fields))
 
 	type pendingZone struct {
 		id string
@@ -299,21 +355,25 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 	}
 	var fieldZones []pendingZone
 
-	for i, f := range m.fields {
+	for i := start; i < end; i++ {
+		f := m.fields[i]
 		label := f.spec.Label
 		if f.spec.Required && !f.spec.ReadOnly {
 			label += " *"
 		}
 		if f.spec.ReadOnly {
 			label += " (read-only)"
-			lines = append(lines, m.styles.Muted.Render(label))
-			relY++
+			lblLine := m.styles.Muted.Render(label)
+			lines = append(lines, lblLine)
+			relY += lipgloss.Height(lblLine)
 			val := cmp.Or(f.spec.Value, "—")
-			lines = append(lines, m.styles.Muted.Render(val))
-			relY++
+			valLine := m.styles.Muted.Render(val)
+			lines = append(lines, valLine)
+			relY += lipgloss.Height(valLine)
 		} else {
-			lines = append(lines, m.styles.DetailKey.Width(inputWidth).Render(label))
-			relY++
+			lblLine := m.styles.DetailKey.Width(inputWidth).Render(label)
+			lines = append(lines, lblLine)
+			relY += lipgloss.Height(lblLine)
 			rendered := f.input.View()
 			lines = append(lines, rendered)
 			fieldZones = append(fieldZones, pendingZone{
@@ -321,19 +381,26 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 				y:  relY,
 				w:  inputWidth + 2,
 			})
-			relY++
+			relY += lipgloss.Height(rendered)
 		}
-		if i < len(m.fields)-1 {
+		if i < end-1 {
 			lines = append(lines, "")
 			relY++
 		}
 	}
 
+	if maxVisible < len(m.fields) {
+		hint := m.styles.Muted.Render(fmt.Sprintf("Fields %d–%d of %d (tab/shift+tab to scroll)", start+1, end, len(m.fields)))
+		lines = append(lines, hint)
+		relY += lipgloss.Height(hint)
+	}
+
 	if m.errMsg != "" {
 		lines = append(lines, "")
 		relY++
-		lines = append(lines, m.styles.BadgeErr.Render("ERR")+" "+m.styles.DetailValue.Render(m.errMsg))
-		relY += lipgloss.Height(m.errMsg)
+		errLine := lipgloss.NewStyle().Width(inputWidth + 2).Render(m.styles.BadgeErr.Render("ERR") + " " + m.styles.DetailValue.Render(m.errMsg))
+		lines = append(lines, errLine)
+		relY += lipgloss.Height(errLine)
 	}
 
 	lines = append(lines, "")

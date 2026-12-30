@@ -196,7 +196,8 @@ func BuildStyles(t Theme) Styles {
 			Bold(true).
 			Padding(0, 2),
 		Checkbox: lipgloss.NewStyle().
-			Foreground(text),
+			Foreground(text).
+			Padding(0, 1),
 		ToastOK: lipgloss.NewStyle().
 			Background(success).
 			Foreground(textInverse).

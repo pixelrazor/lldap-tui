@@ -72,7 +72,7 @@ func DefaultKeyMap() KeyMap {
 		),
 		Delete: key.NewBinding(
 			key.WithKeys("d"),
-			key.WithHelp("d", "delete"),
+			key.WithHelp("d", "del"),
 		),
 		Members: key.NewBinding(
 			key.WithKeys("m"),
@@ -80,7 +80,7 @@ func DefaultKeyMap() KeyMap {
 		),
 		SetPassword: key.NewBinding(
 			key.WithKeys("p"),
-			key.WithHelp("p", "password"),
+			key.WithHelp("p", "pass"),
 		),
 		CycleTheme: key.NewBinding(
 			key.WithKeys("t"),
@@ -109,9 +109,38 @@ func DefaultKeyMap() KeyMap {
 	}
 }
 
-// ShortHelp returns a compact list of bindings for the footer bar.
+// ShortHelp returns a compact list of bindings for 80-column footer bars.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
+	return []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
+}
+
+// contextualKeyMap adapts [KeyMap.ShortHelp] to the active tab and role.
+type contextualKeyMap struct {
+	KeyMap
+	short []key.Binding
+}
+
+func (c contextualKeyMap) ShortHelp() []key.Binding { return c.short }
+
+func (k KeyMap) forContext(tab Tab, admin bool) contextualKeyMap {
+	var short []key.Binding
+	switch tab {
+	case TabUsers:
+		if admin {
+			short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.SetPassword, k.Filter, k.Help, k.Quit}
+		} else {
+			short = []key.Binding{k.Edit, k.SetPassword, k.Refresh, k.ThemePicker, k.Help, k.Quit}
+		}
+	case TabGroups:
+		if admin {
+			short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
+		} else {
+			short = []key.Binding{k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit}
+		}
+	default:
+		short = []key.Binding{k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit}
+	}
+	return contextualKeyMap{KeyMap: k, short: short}
 }
 
 // FullHelp returns grouped bindings for expanded help mode.

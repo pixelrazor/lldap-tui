@@ -111,6 +111,9 @@ func (m *Model) ensureVisible() {
 	if m.cursor >= len(m.options) {
 		m.cursor = len(m.options) - 1
 	}
+	if m.offset < 0 {
+		m.offset = 0
+	}
 	if m.cursor < m.offset {
 		m.offset = m.cursor
 	}
@@ -150,6 +153,13 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			m.moveCursor(1)
 		case tea.MouseWheelUp:
 			m.moveCursor(-1)
+		}
+		if zones != nil {
+			if id, ok := zones.Hit(msg.X, msg.Y); ok {
+				m.hovered = id
+			} else {
+				m.hovered = ""
+			}
 		}
 		return m, nil
 
@@ -258,6 +268,29 @@ func (m Model) apply() (Model, tea.Cmd) {
 	}
 }
 
+func (m Model) diffCounts() (added, removed int) {
+	for _, opt := range m.options {
+		was := m.initial[opt.ID]
+		if opt.Selected && !was {
+			added++
+		} else if !opt.Selected && was {
+			removed++
+		}
+	}
+	return added, removed
+}
+
+func truncateRow(s string, maxWidth int) string {
+	if maxWidth <= 1 || lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	runes := []rune(s)
+	for len(runes) > 0 && lipgloss.Width(string(runes))+1 > maxWidth {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes) + "…"
+}
+
 // View renders the checklist modal centered over width x height and registers
 // hit-zones with "modal.multiselect" registered before child rows and buttons.
 func (m Model) View(width, height int, zones *layout.Registry) string {
@@ -266,15 +299,15 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 	}
 	m.ensureVisible()
 
-	lines := []string{
-		m.styles.ModalTitle.Render(m.title),
-	}
-	// Modal border (1) + top padding (1) + ModalTitle line (1) + MarginBottom (1) = 4.
-	relY := 4
+	titleLine := m.styles.ModalTitle.Render(m.title)
+	lines := []string{titleLine}
+	// Modal border (1) + top padding (1) + rendered title block height.
+	relY := 2 + lipgloss.Height(titleLine)
 
 	if m.subtitle != "" {
-		lines = append(lines, m.styles.Muted.Render(m.subtitle))
-		relY++
+		subLine := m.styles.Muted.Render(m.subtitle)
+		lines = append(lines, subLine)
+		relY += lipgloss.Height(subLine)
 		lines = append(lines, "")
 		relY++
 	}
@@ -286,8 +319,9 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 	var itemZones []pendingZone
 
 	if len(m.options) == 0 {
-		lines = append(lines, m.styles.Muted.Render("No options available."))
-		relY++
+		emptyLine := m.styles.Muted.Render("No options available.")
+		lines = append(lines, emptyLine)
+		relY += lipgloss.Height(emptyLine)
 	} else {
 		end := min(m.offset+maxVisibleRows, len(m.options))
 		for i := m.offset; i < end; i++ {
@@ -300,6 +334,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			if opt.Detail != "" {
 				label += "  " + opt.Detail
 			}
+			label = truncateRow(label, rowWidth-2)
 			zoneID := fmt.Sprintf("multiselect.item.%d", i)
 			style := m.styles.ListItem
 			switch {
@@ -308,14 +343,22 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			case m.hovered == zoneID:
 				style = m.styles.ListHover
 			}
-			lines = append(lines, style.Width(rowWidth).Render(label))
+			rendered := style.Width(rowWidth).Render(label)
+			lines = append(lines, rendered)
 			itemZones = append(itemZones, pendingZone{id: zoneID, y: relY})
-			relY++
+			relY += lipgloss.Height(rendered)
 		}
 		if len(m.options) > maxVisibleRows {
-			lines = append(lines, m.styles.Muted.Render(fmt.Sprintf("Showing %d–%d of %d (wheel/↑/↓ to scroll)", m.offset+1, end, len(m.options))))
-			relY++
+			hint := m.styles.Muted.Render(fmt.Sprintf("Showing %d–%d of %d (wheel/↑/↓ to scroll)", m.offset+1, end, len(m.options)))
+			lines = append(lines, hint)
+			relY += lipgloss.Height(hint)
 		}
+	}
+
+	if added, removed := m.diffCounts(); added > 0 || removed > 0 {
+		diffLine := m.styles.SectionTitle.Render(fmt.Sprintf("Pending: +%d / -%d", added, removed))
+		lines = append(lines, diffLine)
+		relY += lipgloss.Height(diffLine)
 	}
 
 	lines = append(lines, "")

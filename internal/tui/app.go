@@ -252,6 +252,11 @@ func (m *App) refreshViewItems() {
 	q := m.filter.Value()
 	m.usersView.SetItems(users.BuildItems(m.rawUsers, q))
 	m.groupsView.SetItems(groups.BuildItems(m.rawGroups, q))
+	if m.isSelfService() {
+		m.schemaView.SetEmptyMessage("Schema inspection requires administrator privileges.")
+	} else {
+		m.schemaView.SetEmptyMessage("No matching attributes.")
+	}
 	m.schemaView.SetItems(schema.BuildItems(m.rawSchema, q))
 }
 
@@ -497,6 +502,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(toastCmd, m.handleResetRequested(msg))
 
 	case resetSettingsMsg:
+		m.loginView.SetResetBusy(false)
 		if m.mode != modeLogin {
 			return m, toastCmd
 		}
@@ -518,14 +524,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.opts.Logger != nil {
 					m.opts.Logger.Debug("password reset request returned non-2xx", "status", httpErr.StatusCode)
 				}
-				return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url))
+				return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url, ""))
 			}
 			if m.opts.Logger != nil {
 				m.opts.Logger.Warn("password reset request failed", "err", msg.err)
 			}
 			return m, tea.Batch(toastCmd, m.toast.Show("Could not send reset email. Please try again later.", toast.KindError, defaultToastWindow))
 		}
-		return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url))
+		return m, tea.Batch(toastCmd, m.toast.Show("If the account exists, a reset email was sent", toast.KindInfo, defaultToastWindow), m.openResetStep2Form(msg.url, ""))
 
 	case resetDoneMsg:
 		if msg.err != nil {
@@ -1124,7 +1130,7 @@ func (m App) renderFooter(width int) string {
 		status = m.styles.BadgeErr.Render("ERROR") + " " + m.errMsg
 	}
 	statusLine := m.styles.StatusBar.Width(width).Render(status)
-	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys))
+	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin())))
 	return lipgloss.JoinVertical(lipgloss.Left, statusLine, helpLine)
 }
 

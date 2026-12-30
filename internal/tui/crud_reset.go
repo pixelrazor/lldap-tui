@@ -47,6 +47,7 @@ func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
 	if err != nil {
 		return m.toast.Show(err.Error(), toast.KindError, defaultToastWindow)
 	}
+	m.loginView.SetResetBusy(true)
 	timeout := m.requestTimeout()
 	username := strings.TrimSpace(msg.Username)
 	return func() tea.Msg {
@@ -64,16 +65,24 @@ func (m *App) handleResetRequested(msg login.ResetRequestedMsg) tea.Cmd {
 }
 
 func (m *App) openResetStep1Form(url, username string) tea.Cmd {
-	return m.form.Open(formResetStep1ID, "Reset Password (Step 1/2)", "Send Reset Email", []form.FieldSpec{
+	cmd := m.form.Open(formResetStep1ID, "Reset Password (Step 1/2)", "Continue", []form.FieldSpec{
 		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
-		{Key: "username", Label: "Username or Email", Value: username, Placeholder: "alice or alice@example.com", Required: true},
+		{Key: "username", Label: "Username or Email", Value: username, Placeholder: "alice or alice@example.com"},
+		{Key: "token", Label: "Reset Token (if you already have one)", Placeholder: "optional — skips email step", Password: true},
 	})
+	m.form.SetFormValidator(func(vals map[string]string) error {
+		if strings.TrimSpace(vals["username"]) == "" && vals["token"] == "" {
+			return errors.New("enter a username/email or an existing reset token")
+		}
+		return nil
+	})
+	return cmd
 }
 
-func (m *App) openResetStep2Form(url string) tea.Cmd {
+func (m *App) openResetStep2Form(url, token string) tea.Cmd {
 	cmd := m.form.Open(formResetStep2ID, "Reset Password (Step 2/2)", "Set New Password", []form.FieldSpec{
 		{Key: "url", Label: "Server URL", Value: url, ReadOnly: true},
-		{Key: "token", Label: "Reset Token", Placeholder: "token from email", Required: true},
+		{Key: "token", Label: "Reset Token", Value: token, Placeholder: "token from email", Required: true, Password: true},
 		{Key: "new_password", Label: "New Password", Placeholder: "min 8 characters", Required: true, Password: true, Validate: validateNewPassword},
 		{Key: "confirm_password", Label: "Confirm Password", Placeholder: "repeat new password", Required: true, Password: true},
 	})
@@ -95,6 +104,9 @@ func (m *App) handleResetFormSubmit(msg form.SubmitMsg) tea.Cmd {
 
 	switch msg.ID {
 	case formResetStep1ID:
+		if token := msg.Values["token"]; token != "" {
+			return m.openResetStep2Form(normalizedURL, token)
+		}
 		username := msg.Values["username"]
 		return func() tea.Msg {
 			client := lldap.NewClient(normalizedURL, lldap.WithTimeout(timeout))

@@ -67,6 +67,11 @@ func (m *Model) SetStyles(styles theme.Styles) {
 	m.styles = styles
 }
 
+// SetEmptyMessage updates the message shown when no items are present.
+func (m *Model) SetEmptyMessage(msg string) {
+	m.emptyMsg = msg
+}
+
 // SetItems replaces the displayed [Item] list and clamps cursor and scroll offsets.
 func (m *Model) SetItems(items []Item) {
 	m.items = items
