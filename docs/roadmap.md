@@ -37,12 +37,12 @@ Changes are shipped in small, focused PRs so every step is easy to review and fo
 
 ## Phase 3 — Passwords, Self-Service & OPAQUE
 
-- [ ] Pure-Go `opaque-ke 0.7` client (`internal/lldap/opaque`) verified against a real LLDAP container
-  - [ ] **Set User Password** (admin / `lldap_password_manager`) via `/auth/opaque/register/{start,finish}`
-  - [ ] **Change Own Password** (self-service with old password verification)
-  - [ ] Optional client-side **OPAQUE Login** (`/auth/opaque/login/{start,finish}`)
-- [ ] **Email Password Reset** (`/auth/reset/step1/{user}`, `/auth/reset/step2/{token}`), gated on `/settings`
-- [ ] **Non-admin self-service mode** (edit own profile, view own groups, change own password)
+- [x] Pure-Go `opaque-ke 0.7` client (`internal/lldap/opaque`) verified against a real LLDAP container
+  - [x] **Set User Password** (admin / `lldap_password_manager`) via `/auth/opaque/register/{start,finish}`
+  - [x] **Change Own Password** (self-service with old password verification)
+  - [x] Optional client-side **OPAQUE Login** (`/auth/opaque/login/{start,finish}`)
+- [x] **Email Password Reset** (`/auth/reset/step1/{user}`, `/auth/reset/step2/{token}`), gated on `/settings`
+- [x] **Non-admin self-service mode** (edit own profile, view own groups, change own password)
 
 ## Phase 4 — Full Schema Parity, Avatars & Power-User UX
 
