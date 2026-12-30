@@ -11,7 +11,7 @@ Every keyboard and mouse event flows through `App.Update` in strict priority ord
 ```mermaid
 flowchart TD
     Input["Input Event (Key / Mouse)"] --> Root["App.Update"]
-    Root --> Modal{"Modal open?\n(themepicker -> confirm)"}
+    Root --> Modal{"Modal open?\n(themepicker -> confirm -> form -> multiselect)"}
     Modal -- Yes --> ActiveModal["Modal Update(msg, zones)\n(owns kb + mouse + click-outside)"]
     Modal -- No --> Chrome{"Left-click / hover\non chrome zone?"}
     Chrome -- Yes --> ChromeAction["header.theme / header.auth /\ntab.0..2 / pane.divider drag"]
@@ -20,8 +20,8 @@ flowchart TD
     ActiveView -. "typed intent msg" .-> Root
 ```
 
-- **Priority:** Open modals intercept events before chrome or workspace views (`themepicker` takes precedence over `confirm`).
-- **One-way data flow:** Components never mutate `App` directly. They emit typed intent messages (such as `confirm.ResultMsg` or `login.SuccessMsg`) that `App.Update` handles to coordinate transitions, persistence, and toasts.
+- **Priority:** Open modals intercept events before chrome or workspace views (`themepicker` → `confirm` → `form` → `multiselect`).
+- **One-way data flow:** Components never mutate `App` directly. They emit typed intent messages (such as `confirm.ResultMsg`, `form.SubmitMsg`, `multiselect.SubmitMsg`, or `login.SuccessMsg`) that `App.Update` (and domain handlers in [`crud_users.go`](crud_users.go) / [`crud_groups.go`](crud_groups.go)) coordinate.
 
 ## Mouse & Modal Architecture
 

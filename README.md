@@ -58,7 +58,8 @@ Supported environment variables: `LLDAP_TUI_URL`, `LLDAP_TUI_USERNAME`, `LLDAP_T
 | `shift+tab` / `h` / `←` | Previous tab |
 | `1`, `2`, `3` | Jump to Users / Groups / Schema |
 | `/` | Filter current list |
-| `n` / `e` / `d` | Create / edit / delete selected user |
+| `n` / `e` / `d` | Create / edit / delete selected user or group |
+| `m` | Manage user ↔ group memberships |
 | `t` | Cycle theme |
 | `T` | Open theme picker (live preview) |
 | `r` | Refresh data from LLDAP |
@@ -87,7 +88,7 @@ Includes `catppuccin-mocha` (default dark), `catppuccin-latte` (default light), 
 
 - [x] Starter scaffold, GraphQL client, theming engine, demo mode, CI, docs & SVG logo
 - [x] **Phase 1:** Charm `log/v2`, keyring-first session storage, auto token refresh, `micro`-style mouse foundation, interactive masked Login view
-- [ ] **Phase 2:** Users & Groups CRUD (`huh/v2` forms), membership management
+- [x] **Phase 2:** Users & Groups CRUD modals, bidirectional membership management
 - [ ] **Phase 3:** Pure-Go `opaque-ke 0.7` password changes, email password reset, non-admin self-service
 - [ ] **Phase 4:** Custom schema/attribute CRUD, avatars, multi-server profiles, command palette
 
