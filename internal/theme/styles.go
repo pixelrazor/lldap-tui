@@ -9,42 +9,53 @@ import (
 // Styles contains all [lipgloss.Style] values, [help.Styles], and
 // [textinput.Styles] derived from a [Theme]'s semantic [Palette].
 type Styles struct {
-	Header        lipgloss.Style
-	Title         lipgloss.Style
-	Badge         lipgloss.Style
-	BadgeHover    lipgloss.Style
-	BadgeOK       lipgloss.Style
-	BadgeWarn     lipgloss.Style
-	BadgeErr      lipgloss.Style
-	TabBar        lipgloss.Style
-	TabActive     lipgloss.Style
-	TabInactive   lipgloss.Style
-	TabHover      lipgloss.Style
-	Panel         lipgloss.Style
-	PanelFocused  lipgloss.Style
-	Divider       lipgloss.Style
-	DividerHover  lipgloss.Style
-	SectionTitle  lipgloss.Style
-	ListItem      lipgloss.Style
-	ModalListItem lipgloss.Style
-	ListHover     lipgloss.Style
-	ListSelected  lipgloss.Style
-	DetailKey     lipgloss.Style
-	DetailValue   lipgloss.Style
-	Muted         lipgloss.Style
-	Link          lipgloss.Style
-	Button        lipgloss.Style
-	ButtonActive  lipgloss.Style
-	ButtonHover   lipgloss.Style
-	Checkbox      lipgloss.Style
-	ToastOK       lipgloss.Style
-	ToastWarn     lipgloss.Style
-	ToastErr      lipgloss.Style
-	Modal         lipgloss.Style
-	ModalTitle    lipgloss.Style
-	StatusBar     lipgloss.Style
-	Help          help.Styles
-	TextInput     textinput.Styles
+	Header                    lipgloss.Style
+	Title                     lipgloss.Style
+	Badge                     lipgloss.Style
+	BadgeHover                lipgloss.Style
+	BadgeOK                   lipgloss.Style
+	BadgeWarn                 lipgloss.Style
+	BadgeErr                  lipgloss.Style
+	TabBar                    lipgloss.Style
+	TabActive                 lipgloss.Style
+	TabInactive               lipgloss.Style
+	TabHover                  lipgloss.Style
+	Panel                     lipgloss.Style
+	PanelFocused              lipgloss.Style
+	Divider                   lipgloss.Style
+	DividerHover              lipgloss.Style
+	SectionTitle              lipgloss.Style
+	ListItem                  lipgloss.Style
+	ModalListItem             lipgloss.Style
+	ListHover                 lipgloss.Style
+	ListSelected              lipgloss.Style
+	DetailKey                 lipgloss.Style
+	DetailValue               lipgloss.Style
+	Muted                     lipgloss.Style
+	Link                      lipgloss.Style
+	Button                    lipgloss.Style
+	ButtonActive              lipgloss.Style
+	ButtonHover               lipgloss.Style
+	Checkbox                  lipgloss.Style
+	ToastOK                   lipgloss.Style
+	ToastWarn                 lipgloss.Style
+	ToastErr                  lipgloss.Style
+	Modal                     lipgloss.Style
+	ModalTitle                lipgloss.Style
+	StatusBar                 lipgloss.Style
+	FooterKey                 lipgloss.Style
+	FooterDesc                lipgloss.Style
+	FooterSep                 lipgloss.Style
+	FooterHover               lipgloss.Style
+	FooterDangerHover         lipgloss.Style
+	ContextMenu               lipgloss.Style
+	ContextMenuText           lipgloss.Style
+	ContextMenuKey            lipgloss.Style
+	ContextMenuDanger         lipgloss.Style
+	ContextMenuDangerSelected lipgloss.Style
+	ContextMenuSep            lipgloss.Style
+	Help                      help.Styles
+	TextInput                 textinput.Styles
 }
 
 // BuildStyles constructs a complete [Styles] set from t.
@@ -163,6 +174,47 @@ func BuildStyles(t Theme) Styles {
 			Background(surface).
 			Foreground(textMuted).
 			Padding(0, 1),
+		FooterKey: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(accentSecondary).
+			Bold(true),
+		FooterDesc: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(textMuted),
+		FooterSep: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(border),
+		FooterHover: lipgloss.NewStyle().
+			Background(selectionBg).
+			Foreground(selectionFg).
+			Bold(true),
+		FooterDangerHover: lipgloss.NewStyle().
+			Background(errColor).
+			Foreground(textInverse).
+			Bold(true),
+		ContextMenu: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(borderFocused).
+			Background(surface).
+			Foreground(text).
+			Padding(0, 1),
+		ContextMenuText: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(text),
+		ContextMenuKey: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(textMuted),
+		ContextMenuDanger: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(errColor),
+		ContextMenuDangerSelected: lipgloss.NewStyle().
+			Background(errColor).
+			Foreground(textInverse).
+			Bold(true).
+			Padding(0, 1),
+		ContextMenuSep: lipgloss.NewStyle().
+			Background(surface).
+			Foreground(border),
 		Help: help.Styles{
 			Ellipsis:       helpSep,
 			ShortKey:       helpKey,

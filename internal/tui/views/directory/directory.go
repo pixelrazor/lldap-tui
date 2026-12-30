@@ -43,6 +43,14 @@ type ActivateMsg struct {
 	Item Item
 }
 
+// ContextMenuMsg is emitted when the user right-clicks a row or pane in [Model].
+type ContextMenuMsg struct {
+	Item    Item
+	HasItem bool
+	X       int
+	Y       int
+}
+
 // Model holds selection, hover, and independent scroll state for a directory tab.
 type Model struct {
 	title        string
@@ -166,7 +174,48 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || zones == nil {
+		if zones == nil {
+			return m, nil
+		}
+		if msg.Button == tea.MouseRight {
+			id, ok := zones.Hit(msg.X, msg.Y)
+			if !ok {
+				return m, nil
+			}
+			switch {
+			case strings.HasPrefix(id, "list.row."):
+				idx, err := strconv.Atoi(strings.TrimPrefix(id, "list.row."))
+				if err != nil || idx < 0 || idx >= len(m.items) {
+					return m, nil
+				}
+				if m.cursor != idx {
+					m.cursor = idx
+					m.detailOffset = 0
+				}
+				item := m.items[idx]
+				x, y := msg.X, msg.Y
+				return m, func() tea.Msg {
+					return ContextMenuMsg{Item: item, HasItem: true, X: x, Y: y}
+				}
+			case id == "pane.detail":
+				x, y := msg.X, msg.Y
+				if item, ok := m.Selected(); ok {
+					return m, func() tea.Msg {
+						return ContextMenuMsg{Item: item, HasItem: true, X: x, Y: y}
+					}
+				}
+				return m, func() tea.Msg {
+					return ContextMenuMsg{HasItem: false, X: x, Y: y}
+				}
+			case id == "pane.list":
+				x, y := msg.X, msg.Y
+				return m, func() tea.Msg {
+					return ContextMenuMsg{HasItem: false, X: x, Y: y}
+				}
+			}
+			return m, nil
+		}
+		if msg.Button != tea.MouseLeft {
 			return m, nil
 		}
 		if id, ok := zones.Hit(msg.X, msg.Y); ok && strings.HasPrefix(id, "list.row.") {

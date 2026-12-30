@@ -281,3 +281,48 @@ func TestDirectoryDetailKeyWrappingAndAlignment(t *testing.T) {
 		}
 	})
 }
+
+func TestDirectoryRightClickContextMenu(t *testing.T) {
+	reg := theme.NewRegistry()
+	m := New("Users", "No users.", theme.BuildStyles(reg.Resolve("auto", true)))
+	m.SetItems([]Item{
+		{ID: "admin", Label: "admin", Title: "User Details", Fields: []Field{{Key: "ID", Value: "admin"}}},
+		{ID: "alice", Label: "alice", Title: "User Details", Fields: []Field{{Key: "ID", Value: "alice"}}},
+	})
+
+	zones := layout.NewRegistry()
+	_ = m.View(100, 20, 2, 0.38, false, zones)
+
+	// Right-clicking unselected row 1 (Y=6: originY=2 + border/title/blank=3 + row=1) selects it and emits ContextMenuMsg.
+	m, cmd := m.Update(tea.MouseClickMsg{X: 5, Y: 6, Button: tea.MouseRight}, zones)
+	if m.Cursor() != 1 {
+		t.Fatalf("expected right-click on row 1 to move cursor to 1, got %d", m.Cursor())
+	}
+	if cmd == nil {
+		t.Fatal("expected ContextMenuMsg cmd on right-click row")
+	}
+	ctxMsg, ok := cmd().(ContextMenuMsg)
+	if !ok || !ctxMsg.HasItem || ctxMsg.Item.ID != "alice" || ctxMsg.X != 5 || ctxMsg.Y != 6 {
+		t.Fatalf("unexpected ContextMenuMsg for row 1: %#v", ctxMsg)
+	}
+
+	// Right-clicking the detail pane emits ContextMenuMsg for the selected item.
+	m, cmd = m.Update(tea.MouseClickMsg{X: 70, Y: 5, Button: tea.MouseRight}, zones)
+	if cmd == nil {
+		t.Fatal("expected ContextMenuMsg cmd on right-click detail pane")
+	}
+	ctxMsg, ok = cmd().(ContextMenuMsg)
+	if !ok || !ctxMsg.HasItem || ctxMsg.Item.ID != "alice" {
+		t.Fatalf("unexpected ContextMenuMsg for detail pane: %#v", ctxMsg)
+	}
+
+	// Right-clicking empty space in the list pane emits HasItem=false.
+	m, cmd = m.Update(tea.MouseClickMsg{X: 5, Y: 15, Button: tea.MouseRight}, zones)
+	if cmd == nil {
+		t.Fatal("expected ContextMenuMsg cmd on right-click empty list area")
+	}
+	ctxMsg, ok = cmd().(ContextMenuMsg)
+	if !ok || ctxMsg.HasItem {
+		t.Fatalf("expected HasItem=false for empty list right-click, got %#v", ctxMsg)
+	}
+}
