@@ -259,7 +259,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			gap := max(innerW-lipgloss.Width(left)-lipgloss.Width(right)-2, 1)
 			rowText := left + strings.Repeat(" ", gap) + right
 
-			style := m.styles.ListItem
+			style := m.styles.ModalListItem
 			switch i {
 			case m.cursor:
 				style = m.styles.ListSelected

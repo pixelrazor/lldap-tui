@@ -9,40 +9,41 @@ import (
 // Styles contains all [lipgloss.Style] values, [help.Styles], and
 // [textinput.Styles] derived from a [Theme]'s semantic [Palette].
 type Styles struct {
-	Header       lipgloss.Style
-	Title        lipgloss.Style
-	Badge        lipgloss.Style
-	BadgeHover   lipgloss.Style
-	BadgeOK      lipgloss.Style
-	BadgeWarn    lipgloss.Style
-	BadgeErr     lipgloss.Style
-	TabBar       lipgloss.Style
-	TabActive    lipgloss.Style
-	TabInactive  lipgloss.Style
-	TabHover     lipgloss.Style
-	Panel        lipgloss.Style
-	PanelFocused lipgloss.Style
-	Divider      lipgloss.Style
-	DividerHover lipgloss.Style
-	SectionTitle lipgloss.Style
-	ListItem     lipgloss.Style
-	ListHover    lipgloss.Style
-	ListSelected lipgloss.Style
-	DetailKey    lipgloss.Style
-	DetailValue  lipgloss.Style
-	Muted        lipgloss.Style
-	Button       lipgloss.Style
-	ButtonActive lipgloss.Style
-	ButtonHover  lipgloss.Style
-	Checkbox     lipgloss.Style
-	ToastOK      lipgloss.Style
-	ToastWarn    lipgloss.Style
-	ToastErr     lipgloss.Style
-	Modal        lipgloss.Style
-	ModalTitle   lipgloss.Style
-	StatusBar    lipgloss.Style
-	Help         help.Styles
-	TextInput    textinput.Styles
+	Header        lipgloss.Style
+	Title         lipgloss.Style
+	Badge         lipgloss.Style
+	BadgeHover    lipgloss.Style
+	BadgeOK       lipgloss.Style
+	BadgeWarn     lipgloss.Style
+	BadgeErr      lipgloss.Style
+	TabBar        lipgloss.Style
+	TabActive     lipgloss.Style
+	TabInactive   lipgloss.Style
+	TabHover      lipgloss.Style
+	Panel         lipgloss.Style
+	PanelFocused  lipgloss.Style
+	Divider       lipgloss.Style
+	DividerHover  lipgloss.Style
+	SectionTitle  lipgloss.Style
+	ListItem      lipgloss.Style
+	ModalListItem lipgloss.Style
+	ListHover     lipgloss.Style
+	ListSelected  lipgloss.Style
+	DetailKey     lipgloss.Style
+	DetailValue   lipgloss.Style
+	Muted         lipgloss.Style
+	Button        lipgloss.Style
+	ButtonActive  lipgloss.Style
+	ButtonHover   lipgloss.Style
+	Checkbox      lipgloss.Style
+	ToastOK       lipgloss.Style
+	ToastWarn     lipgloss.Style
+	ToastErr      lipgloss.Style
+	Modal         lipgloss.Style
+	ModalTitle    lipgloss.Style
+	StatusBar     lipgloss.Style
+	Help          help.Styles
+	TextInput     textinput.Styles
 }
 
 // BuildStyles constructs a complete [Styles] set from t.
@@ -126,6 +127,11 @@ func BuildStyles(t Theme) Styles {
 			Foreground(accentSecondary).
 			Bold(true),
 		ListItem: lipgloss.NewStyle().
+			Background(bg).
+			Foreground(text).
+			Padding(0, 1),
+		ModalListItem: lipgloss.NewStyle().
+			Background(surface).
 			Foreground(text).
 			Padding(0, 1),
 		ListSelected: lipgloss.NewStyle().

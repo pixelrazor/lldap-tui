@@ -182,7 +182,7 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 	var actions []key.Binding
 	switch tab {
 	case TabUsers:
-		short = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword, k.Filter, k.Help, k.Quit}
+		short = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, userGroups, k.SetPassword, k.Filter, k.Help, k.Quit}
 		actions = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, userGroups, k.SetPassword}
 	case TabGroups:
 		short = []key.Binding{k.Create, k.Edit, k.Attributes, k.Delete, k.Members, k.Filter, k.Help, k.Quit}

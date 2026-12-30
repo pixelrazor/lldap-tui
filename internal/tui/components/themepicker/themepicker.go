@@ -158,20 +158,22 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 		return ""
 	}
 	themes := m.registry.List()
+	hint := "↑/↓ or hover preview • click/enter apply • esc cancel"
+	rowW := max(lipgloss.Width(hint), 36)
 	var b strings.Builder
 	b.WriteString(m.styles.ModalTitle.Render("Select Theme"))
 	b.WriteByte('\n')
 	for i, th := range themes {
 		label := fmt.Sprintf("%s  (%s)", th.DisplayName, th.Appearance)
 		if i == m.index {
-			b.WriteString(m.styles.ListSelected.Width(36).Render("▸ " + label))
+			b.WriteString(m.styles.ListSelected.Width(rowW).Render("▸ " + label))
 		} else {
-			b.WriteString(m.styles.ListItem.Width(36).Render("  " + label))
+			b.WriteString(m.styles.ModalListItem.Width(rowW).Render("  " + label))
 		}
 		b.WriteByte('\n')
 	}
 	b.WriteByte('\n')
-	b.WriteString(m.styles.Muted.Render("↑/↓ or hover preview • click/enter apply • esc cancel"))
+	b.WriteString(m.styles.Muted.Render(hint))
 
 	box := m.styles.Modal.Render(b.String())
 	bw, bh := lipgloss.Size(box)
@@ -187,7 +189,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 			zones.Register(fmt.Sprintf("themepicker.item.%d", i), layout.Rect{
 				X: itemX,
 				Y: itemStartY + i,
-				W: 36,
+				W: rowW,
 				H: 1,
 			})
 		}
