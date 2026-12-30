@@ -6,25 +6,26 @@ import "charm.land/bubbles/v2/key"
 // KeyMap defines the keyboard bindings for the main application shell.
 // It implements [charm.land/bubbles/v2/help.KeyMap].
 type KeyMap struct {
-	Up          key.Binding
-	Down        key.Binding
-	PrevTab     key.Binding
-	NextTab     key.Binding
-	TabUsers    key.Binding
-	TabGroups   key.Binding
-	TabSchema   key.Binding
-	Filter      key.Binding
-	Create      key.Binding
-	Edit        key.Binding
-	Delete      key.Binding
-	Members     key.Binding
-	SetPassword key.Binding
-	CycleTheme  key.Binding
-	ThemePicker key.Binding
-	Refresh     key.Binding
-	Logout      key.Binding
-	Help        key.Binding
-	Quit        key.Binding
+	Up             key.Binding
+	Down           key.Binding
+	PrevTab        key.Binding
+	NextTab        key.Binding
+	TabUsers       key.Binding
+	TabGroups      key.Binding
+	TabSchema      key.Binding
+	Filter         key.Binding
+	Create         key.Binding
+	NewObjectClass key.Binding
+	Edit           key.Binding
+	Delete         key.Binding
+	Members        key.Binding
+	SetPassword    key.Binding
+	CycleTheme     key.Binding
+	ThemePicker    key.Binding
+	Refresh        key.Binding
+	Logout         key.Binding
+	Help           key.Binding
+	Quit           key.Binding
 }
 
 // DefaultKeyMap returns the default [KeyMap] bindings.
@@ -65,6 +66,10 @@ func DefaultKeyMap() KeyMap {
 		Create: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "new"),
+		),
+		NewObjectClass: key.NewBinding(
+			key.WithKeys("o"),
+			key.WithHelp("o", "new class"),
 		),
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
@@ -129,6 +134,10 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 		key.WithKeys("g", "m"),
 		key.WithHelp("g", "groups"),
 	)
+	newAttr := key.NewBinding(
+		key.WithKeys("n"),
+		key.WithHelp("n", "new attr"),
+	)
 
 	if !admin {
 		if selfService {
@@ -154,16 +163,18 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 		}
 	}
 
-	membershipBinding := k.Members
 	var short []key.Binding
+	var actions []key.Binding
 	switch tab {
 	case TabUsers:
-		membershipBinding = userGroups
 		short = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword, k.Filter, k.Help, k.Quit}
+		actions = []key.Binding{k.Create, k.Edit, k.Delete, userGroups, k.SetPassword}
 	case TabGroups:
 		short = []key.Binding{k.Create, k.Edit, k.Delete, k.Members, k.Filter, k.Help, k.Quit}
+		actions = []key.Binding{k.Create, k.Edit, k.Delete, k.Members}
 	default:
-		short = []key.Binding{k.Filter, k.Refresh, k.ThemePicker, k.Help, k.Quit}
+		short = []key.Binding{newAttr, k.NewObjectClass, k.Delete, k.Filter, k.Refresh, k.Help, k.Quit}
+		actions = []key.Binding{newAttr, k.NewObjectClass, k.Delete}
 	}
 
 	return contextualKeyMap{
@@ -172,7 +183,7 @@ func (k KeyMap) forContext(tab Tab, admin, selfService bool) contextualKeyMap {
 		full: [][]key.Binding{
 			{k.Up, k.Down, k.PrevTab, k.NextTab},
 			{k.TabUsers, k.TabGroups, k.TabSchema, k.Filter},
-			{k.Create, k.Edit, k.Delete, membershipBinding, k.SetPassword},
+			actions,
 			{k.Refresh, k.CycleTheme, k.ThemePicker, k.Logout, k.Help, k.Quit},
 		},
 	}

@@ -62,11 +62,21 @@ func demoData() ([]lldap.User, []lldap.Group, *lldap.Schema) {
 				{Name: "display_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
 				{Name: "first_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
 				{Name: "last_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
+				{Name: "department", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: false},
+			},
+			ExtraLdapObjectClasses: []string{"posixAccount"},
+			LdapObjectClasses: []lldap.ObjectClassInfo{
+				{ObjectClass: "person", IsHardcoded: true},
+				{ObjectClass: "inetOrgPerson", IsHardcoded: true},
+				{ObjectClass: "posixAccount", IsHardcoded: false},
 			},
 		},
 		GroupSchema: lldap.AttributeList{
 			Attributes: []lldap.AttributeSchema{
 				{Name: "display_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
+			},
+			LdapObjectClasses: []lldap.ObjectClassInfo{
+				{ObjectClass: "groupOfUniqueNames", IsHardcoded: true},
 			},
 		},
 	}
