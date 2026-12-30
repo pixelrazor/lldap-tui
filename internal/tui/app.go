@@ -298,6 +298,53 @@ func (m *App) activeView() *directory.Model {
 	}
 }
 
+func (m App) isDemo() bool {
+	return !m.connected || m.opts.Client == nil
+}
+
+func (m *App) notifyInfo(msg string) tea.Cmd {
+	m.statusMsg = msg
+	return m.toast.Show(msg, toast.KindInfo, defaultToastWindow)
+}
+
+func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
+	switch {
+	case m.picker.IsOpen():
+		m.picker, cmd = m.picker.Update(msg, m.zones)
+		return true, cmd
+	case m.confirm.IsOpen():
+		if _, isWheel := msg.(tea.MouseWheelMsg); !isWheel {
+			m.confirm, cmd = m.confirm.Update(msg, m.zones)
+		}
+		return true, cmd
+	case m.form.IsOpen():
+		if _, isWheel := msg.(tea.MouseWheelMsg); !isWheel {
+			m.form, cmd = m.form.Update(msg, m.zones)
+		}
+		return true, cmd
+	case m.multi.IsOpen():
+		m.multi, cmd = m.multi.Update(msg, m.zones)
+		return true, cmd
+	default:
+		return false, nil
+	}
+}
+
+func (m App) renderActiveModal(w, h int) (string, bool) {
+	switch {
+	case m.picker.IsOpen():
+		return m.picker.View(w, h, m.zones), true
+	case m.confirm.IsOpen():
+		return m.confirm.View(w, h, m.zones), true
+	case m.form.IsOpen():
+		return m.form.View(w, h, m.zones), true
+	case m.multi.IsOpen():
+		return m.multi.View(w, h, m.zones), true
+	default:
+		return "", false
+	}
+}
+
 func (m App) requestTimeout() time.Duration {
 	if m.opts.Config.TimeoutSeconds > 0 {
 		return time.Duration(m.opts.Config.TimeoutSeconds) * time.Second
@@ -586,11 +633,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.ID == confirmLogoutID && msg.Confirmed:
 			return m, tea.Batch(toastCmd, m.logoutCmd())
-		case strings.HasPrefix(msg.ID, confirmUserDelPrefix) && msg.Confirmed:
-			return m, tea.Batch(toastCmd, m.handleUserDeleteConfirm(strings.TrimPrefix(msg.ID, confirmUserDelPrefix)))
-		case strings.HasPrefix(msg.ID, confirmGroupDelPrefix) && msg.Confirmed:
-			if gid, err := strconv.Atoi(strings.TrimPrefix(msg.ID, confirmGroupDelPrefix)); err == nil {
-				return m, tea.Batch(toastCmd, m.handleGroupDeleteConfirm(gid))
+		case msg.Confirmed:
+			if userID, ok := strings.CutPrefix(msg.ID, confirmUserDelPrefix); ok {
+				return m, tea.Batch(toastCmd, m.handleUserDeleteConfirm(userID))
+			}
+			if rawGID, ok := strings.CutPrefix(msg.ID, confirmGroupDelPrefix); ok {
+				if gid, err := strconv.Atoi(rawGID); err == nil {
+					return m, tea.Batch(toastCmd, m.handleGroupDeleteConfirm(gid))
+				}
 			}
 		}
 		return m, toastCmd
@@ -603,8 +653,13 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(toastCmd, m.handlePasswordFormSubmit(msg))
 		case msg.ID == formResetStep1ID || msg.ID == formResetStep2ID:
 			return m, tea.Batch(toastCmd, m.handleResetFormSubmit(msg))
-		default:
+		case msg.ID == formUserCreateID || msg.ID == formUserEditID:
 			return m, tea.Batch(toastCmd, m.handleUserFormSubmit(msg))
+		default:
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("unhandled form submission id", "id", msg.ID)
+			}
+			return m, toastCmd
 		}
 
 	case form.CancelledMsg:
@@ -630,10 +685,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.toast.Show(msg.err.Error(), toast.KindError, defaultToastWindow))
 		} else {
 			m.errMsg = ""
-			m.statusMsg = msg.summary
-			cmds = append(cmds, m.toast.Show(msg.summary, toast.KindInfo, defaultToastWindow))
+			cmds = append(cmds, m.notifyInfo(msg.summary))
 		}
-		if msg.refresh && m.connected && m.opts.Client != nil {
+		if msg.refresh && !m.isDemo() {
 			cmds = append(cmds, m.fetchDataCmd())
 		}
 		return m, tea.Batch(cmds...)
@@ -692,24 +746,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.hoveredZone = ""
 			}
 		}
-		if m.picker.IsOpen() {
-			var cmd tea.Cmd
-			m.picker, cmd = m.picker.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.confirm.IsOpen() {
-			var cmd tea.Cmd
-			m.confirm, cmd = m.confirm.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.form.IsOpen() {
-			var cmd tea.Cmd
-			m.form, cmd = m.form.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.multi.IsOpen() {
-			var cmd tea.Cmd
-			m.multi, cmd = m.multi.Update(msg, m.zones)
+		if handled, cmd := m.dispatchActiveModal(msg); handled {
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeLogin {
@@ -731,24 +768,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft && m.zones != nil {
-			if m.picker.IsOpen() {
-				var cmd tea.Cmd
-				m.picker, cmd = m.picker.Update(msg, m.zones)
-				return m, tea.Batch(toastCmd, cmd)
-			}
-			if m.confirm.IsOpen() {
-				var cmd tea.Cmd
-				m.confirm, cmd = m.confirm.Update(msg, m.zones)
-				return m, tea.Batch(toastCmd, cmd)
-			}
-			if m.form.IsOpen() {
-				var cmd tea.Cmd
-				m.form, cmd = m.form.Update(msg, m.zones)
-				return m, tea.Batch(toastCmd, cmd)
-			}
-			if m.multi.IsOpen() {
-				var cmd tea.Cmd
-				m.multi, cmd = m.multi.Update(msg, m.zones)
+			if handled, cmd := m.dispatchActiveModal(msg); handled {
 				return m, tea.Batch(toastCmd, cmd)
 			}
 			if id, ok := m.zones.Hit(msg.X, msg.Y); ok {
@@ -790,18 +810,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, toastCmd
 
 	case tea.MouseWheelMsg:
-		if m.picker.IsOpen() {
-			var cmd tea.Cmd
-			m.picker, cmd = m.picker.Update(msg, m.zones)
+		if handled, cmd := m.dispatchActiveModal(msg); handled {
 			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.multi.IsOpen() {
-			var cmd tea.Cmd
-			m.multi, cmd = m.multi.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.confirm.IsOpen() || m.form.IsOpen() {
-			return m, toastCmd
 		}
 		if m.mode == modeWorkspace {
 			view := m.activeView()
@@ -815,24 +825,7 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
-		if m.picker.IsOpen() {
-			var cmd tea.Cmd
-			m.picker, cmd = m.picker.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.confirm.IsOpen() {
-			var cmd tea.Cmd
-			m.confirm, cmd = m.confirm.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.form.IsOpen() {
-			var cmd tea.Cmd
-			m.form, cmd = m.form.Update(msg, m.zones)
-			return m, tea.Batch(toastCmd, cmd)
-		}
-		if m.multi.IsOpen() {
-			var cmd tea.Cmd
-			m.multi, cmd = m.multi.Update(msg, m.zones)
+		if handled, cmd := m.dispatchActiveModal(msg); handled {
 			return m, tea.Batch(toastCmd, cmd)
 		}
 		if m.mode == modeLogin {
@@ -1031,17 +1024,7 @@ func (m App) View() tea.View {
 		screen = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
-	if m.picker.IsOpen() {
-		modal := m.picker.View(w, h, m.zones)
-		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
-	} else if m.confirm.IsOpen() {
-		modal := m.confirm.View(w, h, m.zones)
-		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
-	} else if m.form.IsOpen() {
-		modal := m.form.View(w, h, m.zones)
-		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
-	} else if m.multi.IsOpen() {
-		modal := m.multi.View(w, h, m.zones)
+	if modal, ok := m.renderActiveModal(w, h); ok {
 		screen = lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, modal)
 	}
 
@@ -1132,76 +1115,4 @@ func (m App) renderFooter(width int) string {
 	statusLine := m.styles.StatusBar.Width(width).Render(status)
 	helpLine := m.styles.StatusBar.Width(width).Render(m.help.View(m.keys.forContext(m.activeTab, m.isAdmin())))
 	return lipgloss.JoinVertical(lipgloss.Left, statusLine, helpLine)
-}
-
-func demoData() ([]lldap.User, []lldap.Group, *lldap.Schema) {
-	admins := lldap.Group{ID: 1, DisplayName: "lldap_admin"}
-	devs := lldap.Group{ID: 2, DisplayName: "developers"}
-	u := []lldap.User{
-		{
-			ID:           "admin",
-			Email:        "admin@example.com",
-			DisplayName:  "Administrator",
-			FirstName:    "Admin",
-			LastName:     "User",
-			CreationDate: "2026-01-15T10:00:00Z",
-			UUID:         "00000000-0000-0000-0000-000000000001",
-			Groups:       []lldap.Group{admins},
-		},
-		{
-			ID:           "alice",
-			Email:        "alice@example.com",
-			DisplayName:  "Alice Chen",
-			FirstName:    "Alice",
-			LastName:     "Chen",
-			CreationDate: "2026-03-22T14:30:00Z",
-			UUID:         "00000000-0000-0000-0000-000000000002",
-			Groups:       []lldap.Group{admins, devs},
-		},
-		{
-			ID:           "bob",
-			Email:        "bob@example.com",
-			DisplayName:  "Bob Rivera",
-			FirstName:    "Bob",
-			LastName:     "Rivera",
-			CreationDate: "2026-06-08T09:15:00Z",
-			UUID:         "00000000-0000-0000-0000-000000000003",
-			Groups:       []lldap.Group{devs},
-		},
-	}
-
-	g := []lldap.Group{
-		{
-			ID:           1,
-			DisplayName:  "lldap_admin",
-			CreationDate: "2026-01-15T10:00:00Z",
-			UUID:         "10000000-0000-0000-0000-000000000001",
-			Users:        []lldap.User{u[0], u[1]},
-		},
-		{
-			ID:           2,
-			DisplayName:  "developers",
-			CreationDate: "2026-02-01T12:00:00Z",
-			UUID:         "10000000-0000-0000-0000-000000000002",
-			Users:        []lldap.User{u[1], u[2]},
-		},
-	}
-
-	s := &lldap.Schema{
-		UserSchema: lldap.AttributeList{
-			Attributes: []lldap.AttributeSchema{
-				{Name: "mail", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
-				{Name: "display_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
-				{Name: "first_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
-				{Name: "last_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
-			},
-		},
-		GroupSchema: lldap.AttributeList{
-			Attributes: []lldap.AttributeSchema{
-				{Name: "display_name", AttributeType: "STRING", IsVisible: true, IsEditable: true, IsHardcoded: true},
-			},
-		},
-	}
-
-	return u, g, s
 }

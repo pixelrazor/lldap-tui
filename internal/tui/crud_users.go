@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -83,7 +84,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 			FirstName:   msg.Values["first_name"],
 			LastName:    msg.Values["last_name"],
 		}
-		if !m.connected || m.opts.Client == nil {
+		if m.isDemo() {
 			if _, exists := m.findUser(input.ID); exists {
 				return m.toast.Show("User already exists: "+input.ID, toast.KindError, defaultToastWindow)
 			}
@@ -96,8 +97,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 				CreationDate: time.Now().UTC().Format(time.RFC3339),
 			})
 			m.refreshViewItems()
-			m.statusMsg = "Created user " + input.ID
-			return m.toast.Show("Created user "+input.ID, toast.KindInfo, defaultToastWindow)
+			return m.notifyInfo("Created user " + input.ID)
 		}
 		client := m.opts.Client
 		timeout := m.requestTimeout()
@@ -116,7 +116,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 		display, hasDisplay := msg.Values["display_name"]
 		first, hasFirst := msg.Values["first_name"]
 		last, hasLast := msg.Values["last_name"]
-		if !m.connected || m.opts.Client == nil {
+		if m.isDemo() {
 			for i := range m.rawUsers {
 				if m.rawUsers[i].ID == id {
 					if hasEmail {
@@ -135,8 +135,7 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 				}
 			}
 			m.refreshViewItems()
-			m.statusMsg = "Updated user " + id
-			return m.toast.Show("Updated user "+id, toast.KindInfo, defaultToastWindow)
+			return m.notifyInfo("Updated user " + id)
 		}
 		input := lldap.UpdateUserInput{ID: id}
 		if hasEmail && (!hasExisting || email != existing.Email) {
@@ -168,26 +167,13 @@ func (m *App) handleUserFormSubmit(msg form.SubmitMsg) tea.Cmd {
 }
 
 func (m *App) handleUserDeleteConfirm(userID string) tea.Cmd {
-	if !m.connected || m.opts.Client == nil {
-		filtered := m.rawUsers[:0]
-		for _, u := range m.rawUsers {
-			if u.ID != userID {
-				filtered = append(filtered, u)
-			}
-		}
-		m.rawUsers = filtered
+	if m.isDemo() {
+		m.rawUsers = slices.DeleteFunc(m.rawUsers, func(u lldap.User) bool { return u.ID == userID })
 		for gi := range m.rawGroups {
-			members := m.rawGroups[gi].Users[:0]
-			for _, u := range m.rawGroups[gi].Users {
-				if u.ID != userID {
-					members = append(members, u)
-				}
-			}
-			m.rawGroups[gi].Users = members
+			m.rawGroups[gi].Users = slices.DeleteFunc(m.rawGroups[gi].Users, func(u lldap.User) bool { return u.ID == userID })
 		}
 		m.refreshViewItems()
-		m.statusMsg = "Deleted user " + userID
-		return m.toast.Show("Deleted user "+userID, toast.KindInfo, defaultToastWindow)
+		return m.notifyInfo("Deleted user " + userID)
 	}
 	client := m.opts.Client
 	timeout := m.requestTimeout()

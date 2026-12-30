@@ -15,19 +15,24 @@ func TestPasswordResetEndpoints(t *testing.T) {
 		switch r.URL.Path {
 		case "/auth/reset/step1/alice@example.com":
 			if r.Method != http.MethodPost {
-				t.Fatalf("expected POST step1, got %s", r.Method)
+				t.Errorf("expected POST step1, got %s", r.Method)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
 			}
 			sawStep1 = true
 			w.WriteHeader(http.StatusOK)
 		case "/auth/reset/step2/tok-xyz":
 			if r.Method != http.MethodGet {
-				t.Fatalf("expected GET step2, got %s", r.Method)
+				t.Errorf("expected GET step2, got %s", r.Method)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
 			}
 			sawStep2 = true
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"userId":"alice","token":"reset-jwt"}`))
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
@@ -59,10 +64,14 @@ func TestSetPasswordWithTokenWireAuth(t *testing.T) {
 				StartReq string `json:"registration_start_request"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Fatalf("decode start req: %v", err)
+				t.Errorf("decode start req: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			if req.Username != "alice" || len(req.StartReq) == 0 {
-				t.Fatalf("unexpected register start req: %+v", req)
+				t.Errorf("unexpected register start req: %+v", req)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			// Return generator point (compressed basepoint) as both beta and server_s_pk.
 			base := []byte{
@@ -84,18 +93,25 @@ func TestSetPasswordWithTokenWireAuth(t *testing.T) {
 				Upload     string `json:"registration_upload"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Fatalf("decode finish req: %v", err)
+				t.Errorf("decode finish req: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			if req.ServerData != "opaque-state" {
-				t.Fatalf("unexpected server_data: %q", req.ServerData)
+				t.Errorf("unexpected server_data: %q", req.ServerData)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			raw, err := base64.StdEncoding.DecodeString(req.Upload)
 			if err != nil || len(raw) != 192 {
-				t.Fatalf("expected 192-byte registration_upload, got len=%d err=%v", len(raw), err)
+				t.Errorf("expected 192-byte registration_upload, got len=%d err=%v", len(raw), err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			w.WriteHeader(http.StatusOK)
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
@@ -109,5 +125,12 @@ func TestSetPasswordWithTokenWireAuth(t *testing.T) {
 	}
 	if client.Token() != "existing-session" {
 		t.Fatalf("expected existing session token unchanged, got %q", client.Token())
+	}
+}
+
+func TestSetPasswordWithTokenRejectsEmptyToken(t *testing.T) {
+	client := NewClient("http://127.0.0.1:1")
+	if err := client.SetPasswordWithToken(context.Background(), "", "alice", "new-password-123"); err == nil {
+		t.Fatal("expected error for empty bearer token")
 	}
 }

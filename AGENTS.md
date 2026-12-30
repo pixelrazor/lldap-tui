@@ -5,7 +5,7 @@ Conventions, architecture guidelines, and developer workflows for `lldap-tui`.
 ## Go Conventions
 
 - **Godoc symbol links**: Link referenced types, functions, constants, and methods using Go doc link syntax (`[Client]`, `[Client.Login]`, `[Palette.MergeDefaults]`, `[tea.View]`).
-- **Mutex discipline**: Always call `defer mu.Unlock()` or `defer mu.RUnlock()` on the line immediately after locking. When a critical section is shorter than the enclosing function, extract a small helper method (see `Client.setTokens` in `internal/lldap/client.go`).
+- **Mutex discipline**: Always call `defer mu.Unlock()` or `defer mu.RUnlock()` on the line immediately after locking. When a critical section is shorter than the enclosing function, extract a small helper method (see `[Client.SetTokens]` in `internal/lldap/client.go`).
 - **Context & errors**: Pass `context.Context` as the first parameter on I/O methods. Wrap returned errors with `%w` and clear context. Never swallow errors silently—if ignoring is intentional (e.g., `resp.Body.Close()`), assign to `_`.
 - **Small, cohesive packages**: Keep files focused and easy to skim. Prefer small PRs scoped to one cohesive unit of work.
 

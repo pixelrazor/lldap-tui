@@ -29,7 +29,11 @@ func TestMultiSelectKeyboardDiff(t *testing.T) {
 	if m.IsOpen() || cmd == nil {
 		t.Fatal("expected Enter to close modal and emit SubmitMsg")
 	}
-	res := cmd().(SubmitMsg)
+	raw := cmd()
+	res, ok := raw.(SubmitMsg)
+	if !ok {
+		t.Fatalf("expected SubmitMsg, got %T", raw)
+	}
 	if !slices.Equal(res.Added, []string{"2"}) || !slices.Equal(res.Removed, []string{"1"}) || !slices.Equal(res.Selected, []string{"2", "3"}) {
 		t.Fatalf("unexpected diff: %+v", res)
 	}
@@ -77,7 +81,8 @@ func TestMultiSelectMouseScrollToggleAndDismiss(t *testing.T) {
 	if got.IsOpen() || cmd == nil {
 		t.Fatal("expected click outside to cancel modal")
 	}
-	if _, ok := cmd().(CancelledMsg); !ok {
-		t.Fatalf("expected CancelledMsg, got %T", cmd())
+	raw := cmd()
+	if _, ok := raw.(CancelledMsg); !ok {
+		t.Fatalf("expected CancelledMsg, got %T", raw)
 	}
 }

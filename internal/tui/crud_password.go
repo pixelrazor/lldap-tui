@@ -33,11 +33,10 @@ func (m *App) passwordChangePolicy(target lldap.User) (requiresOld bool, allowed
 	if !m.connected {
 		return false, true, ""
 	}
-	isSelf := strings.EqualFold(m.claims.User, target.ID) || (m.claims.User == "" && strings.EqualFold(m.currentUser, target.ID))
 	switch {
 	case m.claims.IsAdmin():
 		return false, true, ""
-	case isSelf:
+	case m.isSelf(target.ID):
 		return true, true, ""
 	case m.claims.IsPasswordManager():
 		if userInGroup(target, lldap.GroupAdmin) {
@@ -55,6 +54,13 @@ func validateNewPassword(s string) error {
 	}
 	if len(s) > maxPasswordBytes {
 		return fmt.Errorf("password must not exceed %d bytes", maxPasswordBytes)
+	}
+	return nil
+}
+
+func validatePasswordMatch(vals map[string]string) error {
+	if vals["new_password"] != vals["confirm_password"] {
+		return errors.New("passwords do not match")
 	}
 	return nil
 }
@@ -98,12 +104,7 @@ func (m *App) openSetPasswordModal(userID string) tea.Cmd {
 	)
 
 	cmd := m.form.Open(formPasswordPrefix+target.ID, "Set Password: "+target.ID, "Update", fields)
-	m.form.SetFormValidator(func(vals map[string]string) error {
-		if vals["new_password"] != vals["confirm_password"] {
-			return errors.New("passwords do not match")
-		}
-		return nil
-	})
+	m.form.SetFormValidator(validatePasswordMatch)
 	return cmd
 }
 
@@ -112,10 +113,8 @@ func (m *App) handlePasswordFormSubmit(msg form.SubmitMsg) tea.Cmd {
 	newPW := msg.Values["new_password"]
 	oldPW := msg.Values["old_password"]
 
-	if !m.connected || m.opts.Client == nil {
-		summary := "Password updated for " + userID + " (demo)"
-		m.statusMsg = summary
-		return m.toast.Show(summary, toast.KindInfo, defaultToastWindow)
+	if m.isDemo() {
+		return m.notifyInfo("Password updated for " + userID + " (demo)")
 	}
 
 	client := m.opts.Client
