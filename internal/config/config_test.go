@@ -379,3 +379,45 @@ func TestAuthMethodPrecedenceAndProfileSwitching(t *testing.T) {
 		t.Fatalf("expected env override %q to beat profile override, got %q", AuthMethodOpaque, got)
 	}
 }
+
+func TestSaveTokenStorageAndKeyringPrompted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	existing := Config{
+		URL:          "https://ldap.example.com",
+		Username:     "alice",
+		Theme:        "nord",
+		TokenStorage: DefaultTokenStorage,
+	}
+	if err := Save(path, existing); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	fallback := DefaultConfig()
+	fallback.Theme = "dracula"
+	if err := SaveTokenStorage(path, fallback, "file", true); err != nil {
+		t.Fatalf("SaveTokenStorage failed: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got.TokenStorage != "file" || !got.KeyringPrompted {
+		t.Fatalf("expected token_storage=file and keyring_prompted=true, got %+v", got)
+	}
+	if got.URL != "https://ldap.example.com" || got.Username != "alice" || got.Theme != "nord" {
+		t.Fatalf("expected existing preferences preserved, got %+v", got)
+	}
+
+	// SaveConnection preserves KeyringPrompted and TokenStorage.
+	if err := SaveConnection(path, fallback, "https://ldap2.example.com", "bob"); err != nil {
+		t.Fatalf("SaveConnection failed: %v", err)
+	}
+	afterConn, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load after SaveConnection failed: %v", err)
+	}
+	if afterConn.TokenStorage != "file" || !afterConn.KeyringPrompted {
+		t.Fatalf("expected SaveConnection to preserve token storage and keyring_prompted, got %+v", afterConn)
+	}
+}

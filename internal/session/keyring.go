@@ -48,9 +48,21 @@ func NewKeyringStore() *KeyringStore {
 	}
 }
 
+var _ Prober = (*KeyringStore)(nil)
+
 // Policy implements [Store].
 func (*KeyringStore) Policy() Policy {
 	return PolicyKeyring
+}
+
+// Probe checks whether the OS keyring is reachable within the configured
+// timeout without writing any credentials.
+func (s *KeyringStore) Probe(ctx context.Context) error {
+	_, err := s.Get(ctx, "__probe__", "__probe__")
+	if err == nil || errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 func (s *KeyringStore) withTimeout(ctx context.Context, fn func() error) error {

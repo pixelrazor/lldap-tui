@@ -47,13 +47,19 @@ const (
 	// TabSchema displays LLDAP user and group attribute schemas.
 	TabSchema
 
-	tabCount           = 3
-	confirmLogoutID    = "logout"
-	defaultSplitRatio  = 0.38
-	minSplitRatio      = 0.22
-	maxSplitRatio      = 0.65
-	defaultToastWindow = 4 * time.Second
+	tabCount              = 3
+	confirmLogoutID       = "logout"
+	defaultSplitRatio     = 0.38
+	minSplitRatio         = 0.22
+	maxSplitRatio         = 0.65
+	confirmKeyringFileID  = "storage.keyring_file"
+	configDocsHeadlessURL = "https://github.com/pixelrazor/lldap-tui/blob/main/docs/configuration.md#headless-servers-no-desktop-keyring"
+	defaultToastWindow    = 4 * time.Second
 )
+
+type keyringProbeResultMsg struct {
+	err error
+}
 
 func (t Tab) String() string {
 	switch t {
@@ -132,15 +138,17 @@ type App struct {
 	rawGroups []lldap.Group
 	rawSchema *lldap.Schema
 
-	connected   bool
-	pendingAuth bool
-	sessionGen  uint64
-	claims      lldap.JWTClaims
-	currentURL  string
-	currentUser string
-	storageHint string
-	statusMsg   string
-	errMsg      string
+	connected           bool
+	pendingAuth         bool
+	sessionGen          uint64
+	claims              lldap.JWTClaims
+	currentURL          string
+	currentUser         string
+	pendingTokenURL     string
+	pendingTokenUser    string
+	pendingRefreshToken string
+	statusMsg           string
+	errMsg              string
 }
 
 // NewApp constructs the root [App] model using opts.
@@ -247,6 +255,8 @@ func (m App) Init() tea.Cmd {
 		cmds = append(cmds, m.fetchDataCmd())
 	} else if m.pendingAuth {
 		cmds = append(cmds, m.tryCachedRefreshCmd())
+	} else if !m.opts.DemoMode && m.shouldPromptKeyringFallback() {
+		cmds = append(cmds, m.probeKeyringCmd())
 	}
 	return tea.Batch(cmds...)
 }
@@ -354,6 +364,83 @@ func (m App) isDemo() bool {
 func (m *App) notifyInfo(msg string) tea.Cmd {
 	m.statusMsg = msg
 	return m.toast.Show(msg, toast.KindInfo, defaultToastWindow)
+}
+
+func (m App) hasOpenModal() bool {
+	return m.palette.IsOpen() || m.picker.IsOpen() || m.confirm.IsOpen() || m.form.IsOpen() || m.multi.IsOpen()
+}
+
+func (m App) shouldPromptKeyringFallback() bool {
+	return !m.opts.DemoMode &&
+		!m.opts.Config.KeyringPrompted &&
+		m.opts.SessionStore != nil &&
+		m.opts.SessionStore.Policy() == session.PolicyKeyring
+}
+
+func (m App) probeKeyringCmd() tea.Cmd {
+	prober, ok := m.opts.SessionStore.(session.Prober)
+	if !ok {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return keyringProbeResultMsg{err: prober.Probe(ctx)}
+	}
+}
+
+func (m *App) openKeyringFallbackPrompt() {
+	m.opts.Config.KeyringPrompted = true
+	m.confirm.Open(
+		confirmKeyringFileID,
+		"No OS keyring detected",
+		"Save sessions to a private file to stay signed in?\nOnly a revocable token is stored — never your password.",
+	)
+	m.confirm.SetLabels("No", "Save to file")
+	m.confirm.SetLink("More info: ", "Config docs ↗", configDocsHeadlessURL)
+}
+
+func (m *App) handleKeyringFallbackConfirm(useFile bool) tea.Cmd {
+	m.opts.Config.KeyringPrompted = true
+	pendingURL, pendingUser, pendingToken := m.pendingTokenURL, m.pendingTokenUser, m.pendingRefreshToken
+	m.pendingTokenURL, m.pendingTokenUser, m.pendingRefreshToken = "", "", ""
+
+	if useFile {
+		store, err := session.NewStore(session.PolicyFile, "")
+		if err != nil {
+			if m.opts.Logger != nil {
+				m.opts.Logger.Warn("failed to initialize file session store", "err", err)
+			}
+			return m.toast.Show("Could not enable file session storage: "+err.Error(), toast.KindError, defaultToastWindow)
+		}
+		m.opts.SessionStore = store
+		m.opts.Config.TokenStorage = string(session.PolicyFile)
+		if m.opts.ConfigPath != "" {
+			if err := config.SaveTokenStorage(m.opts.ConfigPath, m.opts.Config, string(session.PolicyFile), true); err != nil && m.opts.Logger != nil {
+				m.opts.Logger.Warn("failed to persist token storage choice", "err", err)
+			}
+		}
+		m.loginView.SetStorageInfo(session.PolicyFile, "")
+		if pendingToken != "" && pendingURL != "" && pendingUser != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := store.Set(ctx, pendingURL, pendingUser, pendingToken); err != nil && m.opts.Logger != nil {
+				m.opts.Logger.Warn("failed to persist pending refresh token", "err", err)
+			}
+			cancel()
+			m.attachTokenRefreshCallback(m.opts.Client, pendingURL, pendingUser)
+		}
+		return m.toast.Show("Sessions will be saved to a private file", toast.KindInfo, defaultToastWindow)
+	}
+
+	m.opts.SessionStore = session.NewMemoryStore()
+	m.opts.Config.TokenStorage = string(session.PolicyNone)
+	if m.opts.ConfigPath != "" {
+		if err := config.SaveTokenStorage(m.opts.ConfigPath, m.opts.Config, string(session.PolicyNone), true); err != nil && m.opts.Logger != nil {
+			m.opts.Logger.Warn("failed to persist token storage choice", "err", err)
+		}
+	}
+	m.loginView.SetStorageInfo(session.PolicyNone, "")
+	return nil
 }
 
 func (m *App) dispatchActiveModal(msg tea.Msg) (handled bool, cmd tea.Cmd) {
@@ -538,6 +625,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, toastCmd
 
+	case keyringProbeResultMsg:
+		if errors.Is(msg.err, session.ErrKeyringUnavailable) && m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
+			m.openKeyringFallbackPrompt()
+		} else if msg.err != nil && m.opts.Logger != nil {
+			m.opts.Logger.Debug("keyring probe unavailable", "err", msg.err)
+		}
+		return m, toastCmd
+
 	case sessionRefreshResultMsg:
 		if msg.sessionGen != m.sessionGen {
 			return m, toastCmd
@@ -546,8 +641,9 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.statusMsg = "Sign in to connect to LLDAP, or choose Demo Mode"
 			if errors.Is(msg.err, session.ErrKeyringUnavailable) {
-				m.storageHint = "OS keyring unavailable — set token_storage=\"file\" to persist."
-				m.loginView.SetStorageInfo(m.opts.SessionStore.Policy(), m.storageHint)
+				if m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
+					m.openKeyringFallbackPrompt()
+				}
 			} else if !errors.Is(msg.err, session.ErrNotFound) {
 				m.statusMsg = "Saved session could not be restored — please sign in"
 				m.loginView.SetNotice("Saved session expired or server unreachable — please sign in.", true)
@@ -612,9 +708,14 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			cancel()
 			if errors.Is(err, session.ErrKeyringUnavailable) {
-				m.storageHint = "OS keyring unavailable — set token_storage=\"file\" in config.json to persist."
-				m.loginView.SetStorageInfo(m.opts.SessionStore.Policy(), m.storageHint)
-				cmds = append(cmds, m.toast.Show(m.storageHint, toast.KindWarn, defaultToastWindow))
+				if m.shouldPromptKeyringFallback() && !m.hasOpenModal() {
+					m.pendingTokenURL = msg.URL
+					m.pendingTokenUser = msg.Username
+					m.pendingRefreshToken = msg.Tokens.RefreshToken
+					m.openKeyringFallbackPrompt()
+				} else if m.opts.Logger != nil {
+					m.opts.Logger.Debug("keyring unavailable; session kept in memory")
+				}
 			} else if err != nil && m.opts.Logger != nil {
 				m.opts.Logger.Warn("failed to store refresh token", "err", err)
 			}
@@ -757,6 +858,8 @@ func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case confirm.ResultMsg:
 		switch {
+		case msg.ID == confirmKeyringFileID:
+			return m, tea.Batch(toastCmd, m.handleKeyringFallbackConfirm(msg.Confirmed))
 		case msg.ID == confirmLogoutID && msg.Confirmed:
 			return m, tea.Batch(toastCmd, m.logoutCmd())
 		case msg.Confirmed:

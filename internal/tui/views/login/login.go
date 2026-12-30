@@ -197,9 +197,7 @@ func (m *Model) SetResetBusy(busy bool) {
 func (m *Model) SetStorageInfo(policy session.Policy, hint string) {
 	m.storagePolicy = policy
 	m.storageHint = hint
-	if policy == session.PolicyNone {
-		m.remember = false
-	}
+	m.remember = policy != session.PolicyNone
 }
 
 // SetAuthMethod updates the authentication method used on submit, falling back
@@ -344,7 +342,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			return m, m.setFocus(fieldPassword)
 		case "login.remember":
 			_ = m.setFocus(fieldRemember)
-			m.remember = !m.remember
+			if m.storagePolicy != session.PolicyNone {
+				m.remember = !m.remember
+			}
 			return m, nil
 		case "login.submit":
 			_ = m.setFocus(fieldSubmit)
@@ -397,7 +397,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 			return m, func() tea.Msg { return ResetRequestedMsg{URL: url, Username: user} }
 		case " ", "space":
 			if m.focused == fieldRemember {
-				m.remember = !m.remember
+				if m.storagePolicy != session.PolicyNone {
+					m.remember = !m.remember
+				}
 				return m, nil
 			}
 		case "enter":
@@ -414,7 +416,9 @@ func (m Model) Update(msg tea.Msg, zones *layout.Registry) (Model, tea.Cmd) {
 				m.passInput.SetValue("")
 				return m, func() tea.Msg { return QuitMsg{} }
 			case fieldRemember:
-				m.remember = !m.remember
+				if m.storagePolicy != session.PolicyNone {
+					m.remember = !m.remember
+				}
 				return m, nil
 			case fieldURL:
 				return m, m.setFocus(fieldUser)
@@ -494,17 +498,6 @@ func (m Model) submit() (Model, tea.Cmd) {
 	}
 }
 
-func (m Model) storageLabel() string {
-	switch m.storagePolicy {
-	case session.PolicyKeyring:
-		return "OS keyring (refresh token only)"
-	case session.PolicyFile:
-		return "0600 session file (opt-in)"
-	default:
-		return "in-memory only (not persisted)"
-	}
-}
-
 // View renders the centered login dialog inside width x height starting at
 // terminal row originY and registers hit-zones.
 func (m Model) View(width, height, originY int, zones *layout.Registry) string {
@@ -516,13 +509,19 @@ func (m Model) View(width, height, originY int, zones *layout.Registry) string {
 	}
 
 	checkMark := "[ ]"
-	if m.remember {
+	if m.remember && m.storagePolicy != session.PolicyNone {
 		checkMark = "[x]"
 	}
-	rememberLine := m.styles.Checkbox.Render(fmt.Sprintf("%s Remember session (%s)", checkMark, m.storageLabel()))
-	if m.focused == fieldRemember || m.hovered == "login.remember" {
-		rememberLine = m.styles.ListHover.Render(fmt.Sprintf("%s Remember session (%s)", checkMark, m.storageLabel()))
+	rememberText := fmt.Sprintf("%s Remember session", checkMark)
+	rememberStyle := m.styles.Checkbox
+	if m.storagePolicy == session.PolicyNone {
+		rememberText = "[ ] Remember session (disabled)"
+		rememberStyle = m.styles.Muted
 	}
+	if m.focused == fieldRemember || m.hovered == "login.remember" {
+		rememberStyle = m.styles.ListHover
+	}
+	rememberLine := rememberStyle.Render(rememberText)
 
 	submitLabel := "Sign In"
 	if m.busy {

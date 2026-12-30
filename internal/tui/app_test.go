@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/pixelrazor/lldap-tui/internal/lldap"
 	"github.com/pixelrazor/lldap-tui/internal/session"
 	"github.com/pixelrazor/lldap-tui/internal/theme"
+	"github.com/pixelrazor/lldap-tui/internal/tui/components/confirm"
 	"github.com/pixelrazor/lldap-tui/internal/tui/components/themepicker"
 	"github.com/pixelrazor/lldap-tui/internal/tui/views/login"
 )
@@ -429,4 +431,120 @@ func TestLoginReplacesPreviousSavedSessionAndRespectsUncheckedRemember(t *testin
 	if savedCfg.URL != url || savedCfg.Username != "bob" {
 		t.Fatalf("expected config URL/username preserved, got %+v", savedCfg)
 	}
+}
+
+type unavailableKeyringStore struct{}
+
+func (unavailableKeyringStore) Policy() session.Policy { return session.PolicyKeyring }
+func (unavailableKeyringStore) Probe(context.Context) error {
+	return session.ErrKeyringUnavailable
+}
+
+func (unavailableKeyringStore) Get(context.Context, string, string) (string, error) {
+	return "", session.ErrKeyringUnavailable
+}
+
+func (unavailableKeyringStore) Set(context.Context, string, string, string) error {
+	return session.ErrKeyringUnavailable
+}
+
+func (unavailableKeyringStore) Delete(context.Context, string, string) error {
+	return session.ErrKeyringUnavailable
+}
+
+func TestKeyringUnavailablePromptsOnceAndPersistsChoice(t *testing.T) {
+	t.Run("accept", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.json")
+		app := NewApp(Options{
+			Config:       config.DefaultConfig(),
+			ConfigPath:   cfgPath,
+			Registry:     theme.NewRegistry(),
+			SessionStore: unavailableKeyringStore{},
+		})
+
+		for _, msg := range collectMsgs(app.Init()) {
+			m, _ := app.Update(msg)
+			app = m.(App)
+		}
+		if !app.confirm.IsOpen() {
+			t.Fatal("expected keyring fallback prompt to open when keyring is unavailable")
+		}
+		rendered := app.View().Content
+		if !strings.Contains(rendered, "\x1b]8;;"+configDocsHeadlessURL) {
+			t.Fatalf("expected OSC 8 hyperlink to %q in prompt", configDocsHeadlessURL)
+		}
+		plain := regexp.MustCompile(`\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~])`).ReplaceAllString(rendered, "")
+		for _, want := range []string{"never your password", "Save to file", "Config docs ↗"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("expected prompt to contain %q, got:\n%s", want, plain)
+			}
+		}
+
+		m, _ := app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: true})
+		app = m.(App)
+		if app.opts.SessionStore.Policy() != session.PolicyFile {
+			t.Fatalf("expected PolicyFile after accepting, got %q", app.opts.SessionStore.Policy())
+		}
+		saved, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatalf("config.Load failed: %v", err)
+		}
+		if saved.TokenStorage != "file" || !saved.KeyringPrompted {
+			t.Fatalf("expected token_storage=file and keyring_prompted=true, got %+v", saved)
+		}
+
+		app2 := NewApp(Options{
+			Config:       saved,
+			ConfigPath:   cfgPath,
+			Registry:     theme.NewRegistry(),
+			SessionStore: unavailableKeyringStore{},
+		})
+		if app2.shouldPromptKeyringFallback() {
+			t.Fatal("expected second launch not to prompt again after accepting")
+		}
+	})
+
+	t.Run("decline", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.json")
+		app := NewApp(Options{
+			Config:       config.DefaultConfig(),
+			ConfigPath:   cfgPath,
+			Registry:     theme.NewRegistry(),
+			SessionStore: unavailableKeyringStore{},
+		})
+
+		m, _ := app.Update(keyringProbeResultMsg{err: session.ErrKeyringUnavailable})
+		app = m.(App)
+		if !app.confirm.IsOpen() {
+			t.Fatal("expected keyring fallback prompt to open")
+		}
+
+		m, _ = app.Update(confirm.ResultMsg{ID: confirmKeyringFileID, Confirmed: false})
+		app = m.(App)
+		if app.opts.SessionStore.Policy() != session.PolicyNone {
+			t.Fatalf("expected PolicyNone after declining, got %q", app.opts.SessionStore.Policy())
+		}
+		saved, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatalf("config.Load failed: %v", err)
+		}
+		if saved.TokenStorage != "none" || !saved.KeyringPrompted {
+			t.Fatalf("expected token_storage=none and keyring_prompted=true, got %+v", saved)
+		}
+
+		app2 := NewApp(Options{
+			Config:       saved,
+			ConfigPath:   cfgPath,
+			Registry:     theme.NewRegistry(),
+			SessionStore: unavailableKeyringStore{},
+		})
+		if app2.shouldPromptKeyringFallback() {
+			t.Fatal("expected second launch not to prompt again after declining")
+		}
+		m, _ = app2.Update(keyringProbeResultMsg{err: session.ErrKeyringUnavailable})
+		app2 = m.(App)
+		if app2.confirm.IsOpen() {
+			t.Fatal("expected prompt to remain closed after prior decline")
+		}
+	})
 }

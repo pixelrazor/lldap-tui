@@ -32,6 +32,7 @@ type Styles struct {
 	DetailKey     lipgloss.Style
 	DetailValue   lipgloss.Style
 	Muted         lipgloss.Style
+	Link          lipgloss.Style
 	Button        lipgloss.Style
 	ButtonActive  lipgloss.Style
 	ButtonHover   lipgloss.Style
@@ -146,6 +147,9 @@ func BuildStyles(t Theme) Styles {
 			Foreground(text),
 		Muted: lipgloss.NewStyle().
 			Foreground(textMuted),
+		Link: lipgloss.NewStyle().
+			Foreground(info).
+			Underline(true),
 		Modal: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(borderFocused).

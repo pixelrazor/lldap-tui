@@ -169,3 +169,31 @@ func TestKeyringStoreTimeout(t *testing.T) {
 		t.Fatalf("expected ErrKeyringUnavailable on timeout, got %v", err)
 	}
 }
+
+func TestKeyringStoreProbe(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeKeyring{data: map[string]string{}}
+	s := &KeyringStore{provider: fake, timeout: 100 * time.Millisecond}
+
+	// Empty keyring (ErrNotFound) still counts as reachable.
+	if err := s.Probe(ctx); err != nil {
+		t.Fatalf("expected Probe to return nil when ErrNotFound, got %v", err)
+	}
+
+	// D-Bus or backend error returns ErrKeyringUnavailable.
+	fake.err = errors.New("dbus unavailable")
+	if err := s.Probe(ctx); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("expected ErrKeyringUnavailable, got %v", err)
+	}
+
+	// Hanging provider times out with ErrKeyringUnavailable.
+	block := make(chan struct{})
+	defer close(block)
+	slow := &KeyringStore{
+		provider: &fakeKeyring{data: map[string]string{}, block: block},
+		timeout:  25 * time.Millisecond,
+	}
+	if err := slow.Probe(ctx); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("expected ErrKeyringUnavailable on timeout, got %v", err)
+	}
+}

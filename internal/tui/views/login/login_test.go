@@ -220,3 +220,42 @@ func TestLoginSimpleAuthMethodFallback(t *testing.T) {
 		t.Fatalf("expected SuccessMsg, got %T", nextCmd())
 	}
 }
+
+func TestLoginRememberSessionLabelIsConcise(t *testing.T) {
+	reg := theme.NewRegistry()
+	styles := theme.BuildStyles(reg.Resolve("auto", true))
+
+	for _, policy := range []session.Policy{session.PolicyFile, session.PolicyKeyring} {
+		m := New(Options{
+			URL:           "https://ldap.example.com",
+			Username:      "admin",
+			StoragePolicy: policy,
+			Styles:        styles,
+		})
+		out := m.View(100, 32, 0, layout.NewRegistry())
+		if !strings.Contains(out, "[x] Remember session") {
+			t.Fatalf("policy %s: expected '[x] Remember session', got:\n%s", policy, out)
+		}
+		for _, forbidden := range []string{"0600", "OS keyring", "opt-in"} {
+			if strings.Contains(out, forbidden) {
+				t.Fatalf("policy %s: expected label not to contain %q, got:\n%s", policy, forbidden, out)
+			}
+		}
+	}
+
+	m := New(Options{
+		URL:           "https://ldap.example.com",
+		Username:      "admin",
+		StoragePolicy: session.PolicyNone,
+		Styles:        styles,
+	})
+	out := m.View(100, 32, 0, layout.NewRegistry())
+	if !strings.Contains(out, "[ ] Remember session (disabled)") {
+		t.Fatalf("expected disabled remember label for PolicyNone, got:\n%s", out)
+	}
+	m.setFocus(fieldRemember)
+	m, _ = m.Update(tea.KeyPressMsg{Code: ' ', Text: " "}, nil)
+	if m.remember {
+		t.Fatal("expected PolicyNone to prevent toggling remember on")
+	}
+}

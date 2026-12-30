@@ -19,13 +19,18 @@ type ResultMsg struct {
 
 // Model holds state for a yes/no confirmation modal.
 type Model struct {
-	open      bool
-	id        string
-	title     string
-	body      string
-	confirmOn bool
-	hovered   string
-	styles    theme.Styles
+	open         bool
+	id           string
+	title        string
+	body         string
+	cancelLabel  string
+	confirmLabel string
+	linkPrefix   string
+	linkLabel    string
+	linkURL      string
+	confirmOn    bool
+	hovered      string
+	styles       theme.Styles
 }
 
 // New constructs a closed [Model] styled with styles.
@@ -49,8 +54,31 @@ func (m *Model) Open(id, title, body string) {
 	m.id = id
 	m.title = title
 	m.body = body
+	m.cancelLabel = "Cancel"
+	m.confirmLabel = "Confirm"
+	m.linkPrefix = ""
+	m.linkLabel = ""
+	m.linkURL = ""
 	m.confirmOn = false
 	m.hovered = ""
+}
+
+// SetLabels overrides the default Cancel / Confirm button labels for the open modal.
+// Empty arguments keep the existing label.
+func (m *Model) SetLabels(cancelLabel, confirmLabel string) {
+	if cancelLabel != "" {
+		m.cancelLabel = cancelLabel
+	}
+	if confirmLabel != "" {
+		m.confirmLabel = confirmLabel
+	}
+}
+
+// SetLink displays an optional OSC 8 clickable hyperlink line below the modal body.
+func (m *Model) SetLink(prefix, label, url string) {
+	m.linkPrefix = prefix
+	m.linkLabel = label
+	m.linkURL = url
 }
 
 // Close hides the modal without emitting a [ResultMsg].
@@ -137,17 +165,36 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 		okStyle = m.styles.ButtonHover
 	}
 
-	cancelBtn := cancelStyle.Render("Cancel")
-	okBtn := okStyle.Render("Confirm")
+	cancelLbl := m.cancelLabel
+	if cancelLbl == "" {
+		cancelLbl = "Cancel"
+	}
+	confirmLbl := m.confirmLabel
+	if confirmLbl == "" {
+		confirmLbl = "Confirm"
+	}
+	cancelBtn := cancelStyle.Render(cancelLbl)
+	okBtn := okStyle.Render(confirmLbl)
 	buttons := lipgloss.JoinHorizontal(lipgloss.Center, cancelBtn, "  ", okBtn)
 
-	content := lipgloss.JoinVertical(
-		lipgloss.Left,
-		m.styles.ModalTitle.Render(m.title),
-		m.styles.DetailValue.Render(m.body),
-		"",
-		buttons,
-	)
+	titleBlock := m.styles.ModalTitle.Render(m.title)
+	bodyBlock := m.styles.DetailValue.Render(m.body)
+	sections := []string{titleBlock, bodyBlock}
+	// border(1) + top padding(1) + rendered title & body blocks.
+	relY := 2 + lipgloss.Height(titleBlock) + lipgloss.Height(bodyBlock)
+	if m.linkURL != "" {
+		lbl := m.linkLabel
+		if lbl == "" {
+			lbl = m.linkURL
+		}
+		linkLine := m.styles.Muted.Render(m.linkPrefix) + m.styles.Link.Hyperlink(m.linkURL).Render(lbl)
+		sections = append(sections, linkLine)
+		relY += lipgloss.Height(linkLine)
+	}
+	sections = append(sections, "", buttons)
+	relY++ // blank spacer row before buttons
+
+	content := lipgloss.JoinVertical(lipgloss.Left, sections...)
 	box := m.styles.Modal.Render(content)
 
 	bw, bh := lipgloss.Size(box)
@@ -156,9 +203,7 @@ func (m Model) View(width, height int, zones *layout.Registry) string {
 
 	if zones != nil {
 		zones.Register("modal.confirm", layout.Rect{X: ox, Y: oy, W: bw, H: bh})
-		// Modal has border (1) + top padding (1) + title line (1) + margin bottom (1) + body + blank line.
-		bodyLines := lipgloss.Height(m.body)
-		btnY := oy + 1 + 1 + 2 + bodyLines + 1
+		btnY := oy + relY
 		btnX := ox + 1 + 2
 		cw := lipgloss.Width(cancelBtn)
 		ow := lipgloss.Width(okBtn)
